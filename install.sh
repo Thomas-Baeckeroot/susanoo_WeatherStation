@@ -39,13 +39,14 @@ function install_config_files() {
   fi
 }
 
-# Value of a key (case-insensitive, like Python's configparser) in the [DATABASE] section of the collector's config
+# Value of a key (case-insensitive, like Python's configparser) in the [DATABASE] section of the collector's config.
+# '%%' is read as '%', as by the Python code (see bin/db_config.sh)
 function collector_db_setting() {
   awk -v key="$1" '
     /^[ \t]*\[/ { in_db = (tolower($0) ~ /^[ \t]*\[database\]/); next }
     in_db && /=/ {
       name = $0; sub(/[ \t]*=.*/, "", name); gsub(/^[ \t]+/, "", name)
-      if (tolower(name) == key) { sub(/^[^=]*=[ \t]*/, ""); sub(/[ \t\r]+$/, ""); print; exit }
+      if (tolower(name) == key) { sub(/^[^=]*=[ \t]*/, ""); sub(/[ \t\r]+$/, ""); gsub(/%%/, "%"); print; exit }
     }' "${COLLECTOR_CONFIG}"
 }
 

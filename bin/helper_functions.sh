@@ -79,9 +79,14 @@ random_db_password() {
 # statement fails, the MariaDB client prints it (on the terminal, in logs): the password is only in a variable,
 # set by a statement that cannot fail, and the statements that can fail only show '@password'.
 # Printed by the shell's printf (a builtin): to pipe into the client, the password is in no command line.
+# The password may have been chosen by a user (install.sh keeps the one of the config): written as an SQL string,
+# '\' and ' escaped, so that the variable gets exactly that password. Escaped by sed reading it on its input, not
+# as an argument (visible with 'ps').
 sql_set_account_password() {
+  local literal
+  literal=$(printf -- "%s" "$2" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
   printf -- "%s\n" \
-    "SET @password = '$2';" \
+    "SET @password = '${literal}';" \
     "EXECUTE IMMEDIATE CONCAT('CREATE USER IF NOT EXISTS $1 IDENTIFIED BY ', QUOTE(@password));" \
     "EXECUTE IMMEDIATE CONCAT('ALTER USER $1 IDENTIFIED BY ', QUOTE(@password));" \
     "SET @password = NULL;"
