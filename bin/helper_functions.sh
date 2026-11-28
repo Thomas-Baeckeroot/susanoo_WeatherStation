@@ -65,6 +65,28 @@ create_link() {
   esac
 }
 
+# Random password for a MariaDB account, on stdout. Hexadecimal: nothing to escape in SQL, and no '%' (read as
+# interpolation by Python's configparser). The fixed 'Aa1-' prefix satisfies password strength rules (on a Synology
+# NAS, MariaDB enforces the DSM ones: mixed case, special character...); the 192 random bits are in the rest.
+random_db_password() {
+  local hex
+  hex=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+  [ "${#hex}" -eq 48 ] || return 1
+  printf -- "Aa1-%s" "${hex}"
+}
+
+# SQL creating MariaDB account $1 (e.g. `web`@`localhost`) if needed and setting its password to $2. When a
+# statement fails, the MariaDB client prints it (on the terminal, in logs): the password is only in a variable,
+# set by a statement that cannot fail, and the statements that can fail only show '@password'.
+# Printed by the shell's printf (a builtin): to pipe into the client, the password is in no command line.
+sql_set_account_password() {
+  printf -- "%s\n" \
+    "SET @password = '$2';" \
+    "EXECUTE IMMEDIATE CONCAT('CREATE USER IF NOT EXISTS $1 IDENTIFIED BY ', QUOTE(@password));" \
+    "EXECUTE IMMEDIATE CONCAT('ALTER USER $1 IDENTIFIED BY ', QUOTE(@password));" \
+    "SET @password = NULL;"
+}
+
 UNKNOWN_LOCATION_ERROR="Unknown location for init scripts"
 get_init_script_folder() {
     if [ -d /etc/rc.d ]; then

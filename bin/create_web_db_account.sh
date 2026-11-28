@@ -10,7 +10,8 @@
 #   its read-write account and the accounts of the remote stations. Once the web server has its own config, the
 #   collector's one is made private (mode 600).
 # - The password is random and only stored in the web server's config (mode 600) and in MariaDB: nobody types
-#   it, and it never appears on a command line (visible with 'ps') nor in a shell or MariaDB client history.
+#   it, and it never appears on a command line (visible with 'ps'), in a shell or MariaDB client history, nor in
+#   the client's error messages.
 #
 # Usage: bin/create_web_db_account.sh [COLLECTOR_USER] [WEB_USER]
 #   COLLECTOR_USER  user of the data collector (default: owner of this repository)
@@ -26,6 +27,7 @@ set -e
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 REPOSITORY=$(dirname "${SCRIPT_DIR}")
+source "${SCRIPT_DIR}/helper_functions.sh"
 COLLECTOR_USER="${1:-$(ls -ld "${REPOSITORY}" | awk '{print $3}')}"
 WEB_USER="${2:-web}"
 MYSQL="${MYSQL:-sudo mariadb -u root}"
@@ -76,9 +78,7 @@ WEB_HOST=$(ini_setting "${WEB_USER}" "${WEB_CONFIG}" default webserverhost)
 printf -- "Read-only MariaDB account '%s'@'%s' on database '%s' (port %s), written to %s\n" \
     "${WEB_USER}" "${DB_ACCOUNT_HOST}" "${DB_NAME}" "${DB_PORT}" "${WEB_CONFIG}"
 
-# Hexadecimal: nothing to escape in SQL, and no '%' (Python's configparser would read '%' as interpolation)
-PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-[ "${#PASSWORD}" -eq 48 ] || { echo "Could not generate a password" >&2; exit 1; }
+PASSWORD=$(random_db_password) || { echo "Could not generate a password" >&2; exit 1; }
 
 # The new config is written next to the current one first, and only replaces it once the account works
 NEW_CONFIG="${WEB_CONFIG}.new"
@@ -97,12 +97,14 @@ NEW_CONFIG="${WEB_CONFIG}.new"
 } | run_as "${WEB_USER}" sh -c 'umask 077 && mkdir -p "$(dirname "$1")" && cat > "$1"' sh "${NEW_CONFIG}"
 
 # REVOKE first: exactly SELECT on the database, even for an account that existed with more rights
-# Through a pipe from the shell's printf (a builtin): the password is in no command line nor temporary file
-if ! printf -- "%s\n" \
-        "CREATE USER IF NOT EXISTS '${WEB_USER}'@'${DB_ACCOUNT_HOST}' IDENTIFIED BY '${PASSWORD}';" \
-        "ALTER USER '${WEB_USER}'@'${DB_ACCOUNT_HOST}' IDENTIFIED BY '${PASSWORD}';" \
-        "REVOKE ALL PRIVILEGES, GRANT OPTION FROM '${WEB_USER}'@'${DB_ACCOUNT_HOST}';" \
-        "GRANT SELECT ON \`${DB_NAME}\`.* TO '${WEB_USER}'@'${DB_ACCOUNT_HOST}';" | ${MYSQL}
+# --show-warnings: the reason of a failure (e.g. "Your password does not satisfy the current policy requirements"),
+# which MariaDB otherwise hides behind "Operation ALTER USER failed"
+ACCOUNT="\`${WEB_USER}\`@\`${DB_ACCOUNT_HOST}\`"
+if ! { sql_set_account_password "${ACCOUNT}" "${PASSWORD}"
+       printf -- "%s\n" \
+           "REVOKE ALL PRIVILEGES, GRANT OPTION FROM ${ACCOUNT};" \
+           "GRANT SELECT ON \`${DB_NAME}\`.* TO ${ACCOUNT};"
+     } | ${MYSQL} --show-warnings
 then
     run_as "${WEB_USER}" rm -f "${NEW_CONFIG}"
     echo "Could not create the MariaDB account: the web server's config is unchanged" >&2

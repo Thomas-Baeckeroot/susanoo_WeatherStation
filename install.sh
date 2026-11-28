@@ -49,11 +49,12 @@ function collector_db_setting() {
     }' "${COLLECTOR_CONFIG}"
 }
 
-# Replaces the password of the [DATABASE] section of the collector's config (kept private)
+# Replaces the password of the [DATABASE] section of the collector's config (kept private). Given to awk in its
+# environment, readable by its user only, not as an argument ('-v'): anyone can read the arguments (e.g. 'ps').
 function set_collector_db_password() {
-  (umask 077 && awk -v password="$1" '
+  (umask 077 && DB_PASSWORD="$1" awk '
     /^[ \t]*\[/ { in_db = (tolower($0) ~ /^[ \t]*\[database\]/) }
-    in_db && tolower($0) ~ /^[ \t]*password[ \t]*=/ { print "password = " password; next }
+    in_db && tolower($0) ~ /^[ \t]*password[ \t]*=/ { print "password = " ENVIRON["DB_PASSWORD"]; next }
     { print }' "${COLLECTOR_CONFIG}" > "${COLLECTOR_CONFIG}.tmp")
   mv -f "${COLLECTOR_CONFIG}.tmp" "${COLLECTOR_CONFIG}"
 }
@@ -164,15 +165,13 @@ if ask_confirmation "Should we create database?" "yes"; then
   DB_USER="${DB_USER:-${INSTALL_USER}}"
   DB_PASSWORD=$(collector_db_setting password)
   if [ -z "${DB_PASSWORD}" ] || [ "${DB_PASSWORD}" = "SetRandomPassword123" ]; then
-    # Hexadecimal: nothing to escape in SQL, and no '%' (read as interpolation by Python's configparser)
-    DB_PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+    DB_PASSWORD=$(random_db_password)
     set_collector_db_password "${DB_PASSWORD}"
   fi
-  printf -- "%s\n" \
-    "CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\`;" \
-    "CREATE USER IF NOT EXISTS '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';" \
-    "ALTER USER '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';" \
-    "GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'localhost';" | sudo mariadb -u root
+  { printf -- "%s\n" "CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\`;"
+    sql_set_account_password "\`${DB_USER}\`@\`localhost\`" "${DB_PASSWORD}"
+    printf -- "%s\n" "GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO \`${DB_USER}\`@\`localhost\`;"
+  } | sudo mariadb -u root --show-warnings
   unset DB_PASSWORD
   # To check users:        SELECT Host, User FROM mysql.user;
   sudo mariadb -u root "${DB_NAME}" < "${SCRIPT_DIR}/bin/db_initialization1_tables.sql"
