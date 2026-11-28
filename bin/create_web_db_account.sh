@@ -21,7 +21,9 @@
 #                   input. Default 'sudo mariadb -u root' (Raspberry Pi OS: MariaDB's root is the Unix root).
 #                   Synology NAS: MYSQL='/usr/local/mariadb10/bin/mariadb -u root -p' (asks for the password).
 #   PY_VENV         Python venv of the web server, to check the new account (default /usr/local/share/susanoo-py-venv)
-#   DB_ACCOUNT_HOST host part of the account (default localhost: the web server runs on the database's host)
+#   DB_ACCOUNT_HOST host part of the account (default localhost: the web server runs on the database's host).
+#                   127.0.0.1 on a server with skip_name_resolve: the web server connects over TCP (pymysql), and
+#                   'localhost' accounts then match no TCP connection.
 #   SUSANOO_CONFIG / WEB_CONFIG  config files of the collector / web server (default: in their home folders)
 set -e
 

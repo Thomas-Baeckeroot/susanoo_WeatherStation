@@ -62,6 +62,10 @@ if [ -z "${RRSYNC}" ]; then
 fi
 
 if id "${SYNC_USER}" > /dev/null 2>&1; then
+    # Only an account made by this script, whose home belongs to root: never take over the home folder and the
+    # keys of another account (e.g. SYNC_USER=pi or web by mistake)
+    [ "$(stat -c %U "$(getent passwd "${SYNC_USER}" | cut -d: -f6)")" = "root" ] \
+        || fail "Account '${SYNC_USER}' exists and was not made by this script (its home is not root's): choose another SYNC_USER"
     printf -- "Account '%s' already exists: its key is replaced\n" "${SYNC_USER}"
 else
     # Locked password: logins with the key only
