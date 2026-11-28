@@ -87,6 +87,13 @@ WEB_HOST=$(ini_setting "${WEB_USER}" "${WEB_CONFIG}" default webserverhost)
 printf -- "Read-only MariaDB account '%s'@'%s' on database '%s' (port %s), written to %s\n" \
     "${WEB_USER}" "${DB_ACCOUNT_HOST}" "${DB_NAME}" "${DB_PORT}" "${WEB_CONFIG}"
 
+# What the check of the new account needs, checked before the account is changed: once its password is
+# changed, the web server's current config may no longer work
+if ! run_as "${WEB_USER}" "${PY_VENV}/bin/python3" -c "import pymysql" 2> /dev/null; then
+    echo "${PY_VENV}/bin/python3 with pymysql cannot be run by ${WEB_USER} (see PY_VENV): nothing changed" >&2
+    exit 1
+fi
+
 PASSWORD=$(random_db_password) || { echo "Could not generate a password" >&2; exit 1; }
 
 # The new config is written next to the current one first, and only replaces it once the account works
@@ -115,8 +122,10 @@ if ! { sql_set_account_password "${ACCOUNT}" "${PASSWORD}"
            "GRANT SELECT ON \`${DB_NAME}\`.* TO ${ACCOUNT};"
      } | ${MYSQL} --show-warnings
 then
+    # The statements before the failing one did run: e.g. a new password, but no rights yet
     run_as "${WEB_USER}" rm -f "${NEW_CONFIG}"
-    echo "Could not create the MariaDB account: the web server's config is unchanged" >&2
+    echo "Could not set up the MariaDB account (see the error above), which may be partly changed. The web" \
+         "server's config is unchanged: if it already used this account, run this script again once fixed." >&2
     exit 1
 fi
 unset PASSWORD
@@ -136,13 +145,16 @@ for (grant,) in curs.fetchall():
     print("   " + re.sub(r" IDENTIFIED BY .*", "", grant))
 '
 if ! run_as "${WEB_USER}" "${PY_VENV}/bin/python3" -c "${CHECK}" "${NEW_CONFIG}"; then
-    run_as "${WEB_USER}" rm -f "${NEW_CONFIG}"
-    echo "The new account does not work for ${WEB_USER}: its config is unchanged" >&2
+    # The account is already changed: the new config (its new password) is kept for a look, not deleted
+    echo "The account was changed but does not work for ${WEB_USER} (see the error above). Its config is" \
+         "unchanged, and no longer works if it used this account; the new one is kept as ${NEW_CONFIG}." >&2
     exit 1
 fi
 
-# A previous config of its own is kept (private); a link (e.g. to the collector's config) is just replaced
-if [ -f "${WEB_CONFIG}" ] && ! [ -L "${WEB_CONFIG}" ]; then
+# A previous config of its own is kept (private); a link (e.g. to the collector's config) is just replaced.
+# Tested as its user, like every access to its files: the administrator running this script may not be
+# allowed into its home folder
+if run_as "${WEB_USER}" test -f "${WEB_CONFIG}" && ! run_as "${WEB_USER}" test -L "${WEB_CONFIG}"; then
     run_as "${WEB_USER}" sh -c 'umask 077 && cp "$1" "$1.bak" && chmod 600 "$1.bak"' sh "${WEB_CONFIG}"
     printf -- "Previous config kept as %s.bak\n" "${WEB_CONFIG}"
 fi
@@ -152,7 +164,7 @@ note_acl "${WEB_USER}" "${WEB_CONFIG}"
 
 # The web server no longer reads the collector's config: private to the collector from now on. Copied, then
 # renamed over the original: that also gives it to the collector if another user owned it.
-if [ -f "${COLLECTOR_CONFIG}" ] && [ "${COLLECTOR_USER}" != "${WEB_USER}" ]; then
+if [ "${COLLECTOR_USER}" != "${WEB_USER}" ] && run_as "${COLLECTOR_USER}" test -f "${COLLECTOR_CONFIG}"; then
     run_as "${COLLECTOR_USER}" sh -c 'umask 077 && cp "$1" "$1.tmp" && chmod 600 "$1.tmp" && mv -f "$1.tmp" "$1"' sh "${COLLECTOR_CONFIG}"
     printf -- "Collector config made private: %s\n" "${COLLECTOR_CONFIG}"
     note_acl "${COLLECTOR_USER}" "${COLLECTOR_CONFIG}"
