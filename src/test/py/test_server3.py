@@ -36,8 +36,18 @@ def free_port():
         return sock.getsockname()[1]
 
 
+def temp_parent():
+    """Where the temporary HOMEs go. Their CGI scripts must be executable, but some systems mount /tmp noexec
+    (e.g. a Synology NAS) and the server then refuses them (403): there, a folder in the user's ~/.cache instead."""
+    if not os.statvfs(tempfile.gettempdir()).f_flag & getattr(os, "ST_NOEXEC", 0):
+        return None  # mkdtemp's default (TMPDIR, /tmp...)
+    cache = os.path.join(os.path.expanduser("~"), ".cache")
+    os.makedirs(cache, exist_ok=True)
+    return cache
+
+
 def make_home():
-    home = tempfile.mkdtemp(prefix="server3-test-")
+    home = tempfile.mkdtemp(prefix="server3-test-", dir=temp_parent())
     public_html = os.path.join(home, "public_html")
     os.makedirs(os.path.join(public_html, "html"))
     os.makedirs(os.path.join(home, ".config"))
