@@ -130,6 +130,8 @@ def get_json_pictures_from_folder(pictures_folder):
 def get_json_from_folder(sensor, year, month, day):
     # log.debug(os.getcwd())
     error_message = ""
+    # As the day folders are named; None unless both are given (formatting None with ':02' raises TypeError)
+    given_month_day = f"{month:02}-{day:02}" if month and day else None
 
     log.info(f"sensor='{sensor}'")
     if sensor:
@@ -150,7 +152,7 @@ def get_json_from_folder(sensor, year, month, day):
         return {"pictures": {},
                 "picturesProperties": {"sensor": sensor_folder,
                                        "year": year,
-                                       "month_day": f"{month:02}-{day:02}",
+                                       "month_day": given_month_day,
                                        "error_message": f"{error_message}Unable to find any folder for device!\n"}}
 
     if year:
@@ -169,25 +171,25 @@ def get_json_from_folder(sensor, year, month, day):
         return {"pictures": {},
                 "picturesProperties": {"sensor": sensor_folder,
                                        "year": None,
-                                       "month_day": f"{month:02}-{day:02}",
+                                       "month_day": given_month_day,
                                        "error_message":
                                            f"{error_message}Unable to find any year folder "
                                            f"for device '{sensor_folder}'!\n"}}
 
     if month and day:
-        if os.path.exists(f"captures/{sensor_folder}/{year_folder}/{month:02}-{day:02}"):
-            month_day_folder = f"{month:02}-{day:02}"
+        if os.path.exists(f"captures/{sensor_folder}/{year_folder}/{given_month_day}"):
+            month_day_folder = given_month_day
         else:
             month_day_folder = get_first_folder(f"captures/{sensor_folder}/{year_folder}", reverse_order=True)
-            message = f"Given that month-day '{month:02}-{day:02}' was not valid," \
+            message = f"Given that month-day '{given_month_day}' was not valid," \
                       f" '{month_day_folder}' will be used instead"
             log.warning(message)
             error_message = error_message + message + "\n"
     else:
         month_day_folder = get_first_folder(f"captures/{sensor_folder}/{year_folder}", reverse_order=True)
         if month or day:
-            message = f"Unable to get data without both month and day information, given '{month:02}-{day:02}' " \
-                      f"was incorrect. '{month_day_folder}' will be used instead."
+            message = f"Unable to get data without both month and day information (given month '{month}'," \
+                      f" day '{day}'). '{month_day_folder}' will be used instead."
             log.warning(message)
             error_message = error_message + message + "\n"
 

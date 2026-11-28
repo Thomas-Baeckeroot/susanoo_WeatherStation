@@ -81,6 +81,18 @@ class CapturesJsonTest(unittest.TestCase):
             self.assertNotIn("secret", json.dumps(data), sensor)
             self.assertIn("was not valid", data["picturesProperties"]["error_message"], sensor)
 
+    def test_month_without_day_and_empty_captures(self):
+        # Formatting a missing month or day used to raise TypeError: a page without body
+        data = self.run_script("s=cam1&m=5")
+        self.assertEqual("11-28", data["picturesProperties"]["month_day"])
+        self.assertIn("both month and day", data["picturesProperties"]["error_message"])
+        for camera in ("cam1", "cam2"):
+            shutil.rmtree(os.path.join("captures", camera))
+        data = self.run_script("y=2026&m=11&d=28")
+        self.assertEqual({}, data["pictures"])
+        self.assertEqual("11-28", data["picturesProperties"]["month_day"])
+        self.assertIn("Unable to find any folder", data["picturesProperties"]["error_message"])
+
 
 if __name__ == "__main__":
     unittest.main()
