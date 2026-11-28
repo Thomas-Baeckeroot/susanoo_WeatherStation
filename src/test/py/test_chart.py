@@ -5,6 +5,7 @@ Run from the repository root with any python3 >= 3.7:
     python3 -m unittest discover -s src/test/py -p test_chart.py -v
 """
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
@@ -309,6 +310,46 @@ class CgiScriptsTest(unittest.TestCase):
         parse_svg(body)
         data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
         self.assertNotIn("web", data["error"])
+
+    def test_long_reads_limited(self):
+        # Both slots taken (e.g. two year-long reads running): a third long read is refused at once
+        folder = os.path.join(self.home, ".cache", "measures-json-slots")
+        os.makedirs(folder)
+        held = [open(os.path.join(folder, "%d.lock" % slot), "w") for slot in range(2)]
+        try:
+            for lock_file in held:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            data = json.loads(self.run_script("measures.json", "sensor=temp_ext&span=31536000")[1])
+            self.assertIn("réessayez", data["error"])
+            self.assertFalse(any("DIV" in sql for sql, _ in self.queries))
+            data = json.loads(self.run_script("measures.json", "sensor=temp_ext&span=86400")[1])  # short: not limited
+            self.assertNotIn("error", data)
+        finally:
+            for lock_file in held:
+                lock_file.close()
+        data = json.loads(self.run_script("measures.json", "sensor=temp_ext&span=31536000")[1])
+        self.assertNotIn("error", data)
+
+    def test_timeout_recognised_by_its_error_code(self):
+        class DatabaseError(Exception):
+            pass
+
+        saved = FakeCursor.execute
+
+        def failing(message_args):
+            def execute(cursor, sql, params=()):
+                if "DIV" in sql:
+                    raise DatabaseError(*message_args)
+                return saved(cursor, sql, params)
+            return execute
+
+        try:
+            FakeCursor.execute = failing((1969, "Query execution was interrupted (max_statement_time exceeded)"))
+            self.assertIn("trop longue", json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])["error"])
+            FakeCursor.execute = failing((1146, "Table 'x' doesn't exist since 1969-12-31"))
+            self.assertNotIn("trop longue", json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])["error"])
+        finally:
+            FakeCursor.execute = saved
 
     def test_graph_svg_unknown_sensor_does_not_query_measures(self):
         _, body = self.run_script("graph.svg", "sensor=x'%3B%20DROP%20TABLE%20sensors&width=100")

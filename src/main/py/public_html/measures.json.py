@@ -10,6 +10,8 @@ Default: the 24 hours up to now, the sensor of highest priority. Answers in JSON
 or {"error": "..."} (always with HTTP 200: CGI scripts of http.server cannot set the status).
 """
 
+import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -32,6 +34,11 @@ DEFAULT_POINTS = 800
 # not keep the database busy after the visitor left
 MAX_STATEMENT_SECONDS = 30
 MAX_READ_SECONDS = 30
+# Periods read in chunks (longer than chart.CHUNK_SECONDS) keep the disks busy for seconds, and anyone on the
+# internet can ask for them: at most this many at once (the index page shares the disks). Further requests get
+# an answer at once instead of piling up.
+LONG_READS_AT_ONCE = 2
+BUSY = "Le serveur lit déjà d'autres longues périodes : réessayez dans un moment"
 
 
 def int_parameter(parameters, name, default, low, high):
@@ -39,6 +46,33 @@ def int_parameter(parameters, name, default, low, high):
         return min(max(int(float(parameters.get(name, [default])[0])), low), high)
     except (ValueError, OverflowError):  # OverflowError: 'inf', '1e999'
         return default
+
+
+@contextlib.contextmanager
+def long_read_slot(needed):
+    """Yields True while holding one of the LONG_READS_AT_ONCE slots (when `needed`), False when all are taken.
+
+    The slots are locked files (flock): released when closed, or by the OS if the process dies. Without a
+    folder for them (not writable), reads are not limited rather than refused."""
+    if not needed:
+        yield True
+        return
+    folder = os.path.join(db_module.get_home(), ".cache", "measures-json-slots")
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        log.warning("No folder %s: long reads not limited", folder)
+        yield True
+        return
+    for slot in range(LONG_READS_AT_ONCE):
+        with open(os.path.join(folder, "%d.lock" % slot), "w") as lock_file:
+            try:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            yield True
+            return
+    yield False
 
 
 def rounded(value, decimals):
@@ -81,7 +115,11 @@ def measures(parameters):
                      " ORDER BY epochtimestamp DESC LIMIT 1", (name,))
         last = curs.fetchone()
         sql_started = time.monotonic()
-        buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=sql_started + MAX_READ_SECONDS)
+        with long_read_slot(end - start > chart.CHUNK_SECONDS) as allowed:
+            if not allowed:
+                log.warning("%s %d s: busy, %d long reads already running", name, end - start, LONG_READS_AT_ONCE)
+                return {"error": BUSY, "sensors": sensors}
+            buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=sql_started + MAX_READ_SECONDS)
         sql_seconds = time.monotonic() - sql_started
     finally:
         conn.close()
@@ -109,7 +147,8 @@ def main():
         document = measures(parameters)
     except Exception as error:
         log.exception("measures.json failed for %r", parameters)
-        timeout = isinstance(error, chart.QueryTimeout) or "max_statement_time" in str(error) or "1969" in str(error)
+        # MariaDB error 1969: max_statement_time exceeded (pymysql: the code is the first argument)
+        timeout = isinstance(error, chart.QueryTimeout) or (getattr(error, "args", None) or (None,))[0] == 1969
         # Details in the log only: the error text may hold the DB account, a path... and anyone can read this
         document = {"error": "Requête trop longue, essayez une période plus courte" if timeout
                     else "Erreur du serveur (détails dans son journal)"}
