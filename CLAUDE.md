@@ -11,7 +11,7 @@ Self-hosted weather station for Raspberry Pi. Sensor reading runs every minute v
 This project is intended to be deployed on a Raspberry Pi (or compatible Linux); there is no linter configured; only the web server has tests (see "Tests" below).
 
 - Full install (run on the Pi after cloning to `~/meteo`):
-  - `sudo ./install.sh` — interactive; prompts for the web-server user (default `web`), the data-collector user (default current user), and the Python venv path (default `/usr/local/share/susanoo-py-venv`). Calls `install_python.sh` and `install_python_venv_and_libs.sh`, installs `mariadb-server`, `libmariadb-dev`, `gpac`, and creates `~/meteo/captures/`.
+  - `./install.sh`, as the data-collector user (not with sudo: it uses sudo itself, and refuses to run as root) — interactive; prompts for the web-server user (default `web`), the data-collector user (default current user), and the Python venv path (default `/usr/local/share/susanoo-py-venv`). Calls `install_python.sh` and `install_python_venv_and_libs.sh`, installs `mariadb-server`, `libmariadb-dev`, `gpac`, and creates `~/meteo/captures/`.
 - Database schema / seed:
   - `mysql -u root weather_station < bin/db_initialization1_tables.sql`
   - `mysql -u root weather_station < bin/db_initialization2_data.sql`
