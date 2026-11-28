@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 import xml.etree.ElementTree as ElementTree
@@ -138,6 +139,24 @@ class FetchBucketsTest(unittest.TestCase):
         chart.fetch_buckets(Cursor(), "temp_ext", start, start + DAY, 120)
         self.assertEqual(1, len(executed))
         self.assertNotIn("600", executed[0][0])  # short periods: every measure
+
+    def test_deadline_stops_a_long_period(self):
+        # max_statement_time limits each chunk only: 20 years would be 244 queries of up to 30 s each
+        executed = []
+
+        class Cursor:
+            def execute(self, sql, params):
+                executed.append(params)
+
+            def fetchall(self):
+                return []
+
+        start = 1100000000
+        with self.assertRaises(chart.QueryTimeout):
+            chart.fetch_buckets(Cursor(), "temp_ext", start, start + 20 * 365 * DAY, DAY, deadline=time.monotonic() - 1)
+        self.assertEqual([], executed)
+        chart.fetch_buckets(Cursor(), "temp_ext", start, start + 365 * DAY, DAY, deadline=time.monotonic() + 60)
+        self.assertEqual(13, len(executed))
 
 
 class SvgTest(unittest.TestCase):
@@ -273,6 +292,23 @@ class CgiScriptsTest(unittest.TestCase):
         _, body = self.run_script("graph.svg", "sensor=temp_ext&maxepoch=1764086399&width=980")
         self.assertTrue(list(parse_svg(body).iter(SVG + "text")))
         self.assertIn(("SET SESSION max_statement_time = %s", (30,)), self.queries)  # time limit
+
+    def test_infinite_numbers_fall_back_to_defaults(self):
+        head, body = self.run_script("graph.svg", "sensor=temp_ext&width=inf&maxepoch=1e999")
+        self.assertIn("Content-Type: image/svg+xml", head)
+        self.assertEqual("500", parse_svg(body).get("width"))
+        data = json.loads(self.run_script("measures.json", "sensor=temp_ext&end=1764086400&span=inf")[1])
+        self.assertEqual(86400, data["end"] - data["start"])
+
+    def test_errors_are_not_cached_nor_detailed(self):
+        def broken_conn(host=None):
+            raise RuntimeError("(1045, \"Access denied for user 'web'@'localhost'\")")
+        sys.modules["db_module"].get_conn = broken_conn
+        head, body = self.run_script("graph.svg", "sensor=temp_ext&width=100")
+        self.assertIn("Cache-Control: no-store", head)
+        parse_svg(body)
+        data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
+        self.assertNotIn("web", data["error"])
 
     def test_graph_svg_unknown_sensor_does_not_query_measures(self):
         _, body = self.run_script("graph.svg", "sensor=x'%3B%20DROP%20TABLE%20sensors&width=100")

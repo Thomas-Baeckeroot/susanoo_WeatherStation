@@ -28,14 +28,16 @@ log = logging.getLogger("measures.json")
 DEFAULT_PERIOD = 86400
 MAX_PERIOD = 20 * 366 * 86400
 DEFAULT_POINTS = 800
-# Longest query (s): a long period on a cold cache must not keep the database busy after the visitor left
+# Longest query, and longest time to read all the chunks of a period (s): a long period on a cold cache must
+# not keep the database busy after the visitor left
 MAX_STATEMENT_SECONDS = 30
+MAX_READ_SECONDS = 30
 
 
 def int_parameter(parameters, name, default, low, high):
     try:
         return min(max(int(float(parameters.get(name, [default])[0])), low), high)
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: 'inf', '1e999'
         return default
 
 
@@ -79,7 +81,7 @@ def measures(parameters):
                      " ORDER BY epochtimestamp DESC LIMIT 1", (name,))
         last = curs.fetchone()
         sql_started = time.monotonic()
-        buckets = chart.fetch_buckets(curs, name, start, end, step)
+        buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=sql_started + MAX_READ_SECONDS)
         sql_seconds = time.monotonic() - sql_started
     finally:
         conn.close()
@@ -107,9 +109,10 @@ def main():
         document = measures(parameters)
     except Exception as error:
         log.exception("measures.json failed for %r", parameters)
-        timeout = "max_statement_time" in str(error) or "1969" in str(error)
+        timeout = isinstance(error, chart.QueryTimeout) or "max_statement_time" in str(error) or "1969" in str(error)
+        # Details in the log only: the error text may hold the DB account, a path... and anyone can read this
         document = {"error": "Requête trop longue, essayez une période plus courte" if timeout
-                    else "Erreur du serveur : %s" % error}
+                    else "Erreur du serveur (détails dans son journal)"}
     answer(document)
 
 

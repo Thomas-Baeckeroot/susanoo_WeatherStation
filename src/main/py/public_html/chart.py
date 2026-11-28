@@ -47,11 +47,17 @@ def sampling(step):
     return SAMPLE_SECONDS if step >= 86400 else None
 
 
-def fetch_buckets(curs, sensor, start, end, step):
+class QueryTimeout(Exception):
+    """The measures of a period could not be read before the deadline given to fetch_buckets()."""
+
+
+def fetch_buckets(curs, sensor, start, end, step, deadline=None):
     """[(bucket start, average, min, max, count)] of the measures of `sensor` in [start, end), in time order.
 
     Buckets are aligned on multiples of `step` since the epoch; empty buckets are absent. Grouping also
-    merges the duplicate rows that the remote sync may insert. See CHUNK_SECONDS and sampling()."""
+    merges the duplicate rows that the remote sync may insert. See CHUNK_SECONDS and sampling().
+    `deadline` (a time.monotonic() value): raises QueryTimeout instead of starting a chunk after it. The
+    session's max_statement_time only limits each query, and a period of years is hundreds of chunks."""
     sample = sampling(step)
     sql = ("SELECT   epochtimestamp DIV %s AS bucket, AVG(measure), MIN(measure), MAX(measure), COUNT(measure)"
            " FROM    raw_measures"
@@ -65,6 +71,8 @@ def fetch_buckets(curs, sensor, start, end, step):
     buckets = []
     chunk_start = start
     while chunk_start < end:
+        if deadline is not None and time.monotonic() > deadline:
+            raise QueryTimeout("%d s of %d s read before the deadline" % (chunk_start - start, end - start))
         chunk_end = min(chunk_start // step * step + chunk, end)
         curs.execute(sql, (step, sensor, chunk_start, chunk_end))
         buckets.extend((int(bucket) * step, float(average), float(low), float(high), int(count))

@@ -31,7 +31,7 @@ MAX_STATEMENT_SECONDS = 30
 def int_parameter(parameters, name, default, low, high):
     try:
         return min(max(int(float(parameters.get(name, [default])[0])), low), high)
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: 'inf', '1e999'
         return default
 
 
@@ -48,6 +48,7 @@ def main():
     step = chart.bucket_step(start, end, width if tiny else width - 56)
 
     buckets = []
+    failed = False
     try:
         conn = db_module.get_conn()
         try:
@@ -66,10 +67,12 @@ def main():
     except Exception:
         log.exception("Graph of sensor %r failed", sensor)
         svg = chart.no_data_svg(width, height, title="Erreur")
+        failed = True
 
-    # The URL holds the end of the period: data before it hardly changes (late remote sync aside)
+    # The URL holds the end of the period: data before it hardly changes (late remote sync aside). An error
+    # (e.g. the database restarting) is never cached: the next load of the page must try again
     print("Content-Type: image/svg+xml; charset=utf-8")
-    print("Cache-Control: max-age=300")
+    print("Cache-Control: no-store" if failed else "Cache-Control: max-age=300")
     print()
     print(svg)
     log.info("%s width=%d: %d buckets of %d s in %.2f s", sensor, width, len(buckets), step,
