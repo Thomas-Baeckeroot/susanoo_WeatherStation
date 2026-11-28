@@ -3,7 +3,7 @@
 
 import cgi
 import db_module
-import html
+from html import escape as escape_html  # not "import html": this script builds its page in a variable "html"
 import locale
 import logging
 import os
@@ -111,9 +111,9 @@ try:
                 camera_row + \
                 "<td><a href=\"/html/capture.html?" + result + \
                 "\"><img class=\"loading\" fetchpriority=\"high\" src=\"captures/" + \
-                html.escape(urllib.parse.quote(filepath_data)) + \
+                escape_html(urllib.parse.quote(filepath_data)) + \
                 "\" width=\"360em\" height=\"270em\" style=\"background-color: lightgray\" /></a><br/>" + \
-                html.escape(sensor_label or "") + "<br/>" + (taken.group(1) if taken else "") + "</td>"
+                escape_html(sensor_label or "") + "<br/>" + (taken.group(1) if taken else "") + "</td>"
 
         elif priority > 10:
             if priority > 70:
@@ -128,7 +128,7 @@ try:
 
             sensor_list = sensor_list + "<tr style=\"border: .069em solid lightgray;" + style_row + "\">"
             sensor_list = sensor_list + "\n\t<td style=\"padding-left: 1em;padding-right: 1em;\">" + \
-                html.escape(sensor_label or "")
+                escape_html(sensor_label or "")
             if sensor_name in last_values:
                 (epochdate, value) = last_values[sensor_name]
                 if oldest_date < epochdate:
@@ -138,7 +138,7 @@ try:
                 sensor_list =\
                     sensor_list + \
                     "</td>\n\t<td style=\"text-align: center;" + \
-                    style_value + "\">" + str(value) + " " + html.escape(unit or "") + "</td>\n" + \
+                    style_value + "\">" + str(value) + " " + escape_html(unit or "") + "</td>\n" + \
                     "\t<td style=\"text-align: center;font-size: x-small;\">" + \
                     date_str + \
                     "</td>\n\t<td style=\"text-align: center;\">" + \
