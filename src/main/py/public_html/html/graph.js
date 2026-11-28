@@ -8,6 +8,9 @@ const MIN_SPAN = 3600;
 const MAX_SPAN = 20 * 366 * 86400;
 const GAP_SECONDS = 600;  // as in chart.py: the line is broken over longer gaps (and over 3 buckets)
 const REFRESH_MS = 120000;  // reload of the graph "up to now" while the page is visible
+// Longer periods are not reloaded automatically: each load reads months of measures on the server (on the NAS,
+// on the same disks as the index page), for a curve that hardly changes in 2 minutes
+const REFRESH_MAX_SPAN = 7 * 86400;
 const STALE_SECONDS = 3600;  // last measure older than this: flagged
 const MARGIN = {left: 52, right: 14, top: 12, bottom: 30};
 const COLOURS = {line: "#1f5fa8", grid: "#e3e7ee", gridMajor: "#b8c0cc", zero: "#8f99ab", text: "#5b6475"};
@@ -25,6 +28,7 @@ const state = {
     points: 0,  // number of buckets asked for: the plot width at loading time
     request: null,  // AbortController of the request in progress
     loadedAt: 0,
+    failed: false,  // the last load failed: no automatic reload (a timed-out period would be retried forever)
     geometry: null,  // scales of the last drawing, for the cursor
     drag: null,  // start (x) of a mouse selection, for zooming
 };
@@ -82,7 +86,8 @@ function formatBucket(bucket, step) {
         return formatDate(start) + " " + formatTime(start);
     }
     if (step >= 86400) {
-        return step === 86400 ? formatDate(start) : formatDate(start) + " → " + formatDate(new Date((bucket[0] + step) * 1000));
+        // Last day: that of the last second inside the bucket (bucket[0] + step is the start of the next one)
+        return step === 86400 ? formatDate(start) : formatDate(start) + " → " + formatDate(new Date((bucket[0] + step - 1) * 1000));
     }
     return formatDate(start) + " " + formatTime(start) + "–" + formatTime(new Date((bucket[0] + step) * 1000));
 }
@@ -470,6 +475,17 @@ function writeUrl() {
     history.replaceState(null, "", "?" + params.toString());
 }
 
+// After a failed load: nothing of the previous sensor or period may look like the one now selected
+function clearChart() {
+    state.data = null;
+    state.geometry = null;
+    state.failed = true;
+    $("svg").innerHTML = "";
+    $("title").textContent = "Graphique";  // as in graph.html
+    $("last").textContent = "";
+    $("stats").textContent = "";
+}
+
 function setStatus(text) {
     $("status").textContent = text || "";
     $("status").hidden = !text;
@@ -533,10 +549,12 @@ async function load() {
             fillSensors(data.sensors, data.sensor ? data.sensor.name : state.sensor);
         }
         if (data.error) {
+            clearChart();
             setStatus(data.error);
             return;
         }
         state.data = data;
+        state.failed = false;
         state.sensor = data.sensor.name;
         state.loadedAt = Date.now();
         writeUrl();
@@ -544,6 +562,7 @@ async function load() {
         setStatus(null);
     } catch (error) {
         if (error.name !== "AbortError") {
+            clearChart();
             setStatus("Échec du chargement des mesures (" + error.message + ")");
         }
     } finally {
@@ -628,13 +647,16 @@ function init() {
             }
         }, 200);
     });
+    // Automatic reloads: only of a short period up to now, while the page is visible, and not after a failure
+    const autoReload = () => state.end === null && state.span <= REFRESH_MAX_SPAN && !state.failed &&
+        !document.hidden && !state.request;
     setInterval(() => {
-        if (state.end === null && !document.hidden && !state.request) {
+        if (autoReload()) {
             load();
         }
     }, REFRESH_MS);
     document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && state.end === null && !state.request && Date.now() - state.loadedAt > REFRESH_MS) {
+        if (autoReload() && Date.now() - state.loadedAt > REFRESH_MS) {
             load();
         }
     });
