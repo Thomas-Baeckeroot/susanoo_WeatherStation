@@ -64,9 +64,14 @@ function formatValue(value, sensor) {
     return (/^-0(\.0+)?$/.test(text) ? text.substring(1) : text) + (sensor.unit ? " " + sensor.unit : "");
 }
 
+// Decimals that write every multiple of `step` exactly: 5 -> 0, 2.5 -> 1, 0.25 -> 2 (as chart.py)
+function stepDecimals(step) {
+    const text = step.toFixed(10).replace(/0+$/, "");
+    return text.length - text.indexOf(".") - 1;
+}
+
 function formatTick(value, step) {
-    const decimals = step >= 1 ? 0 : Math.ceil(-Math.log10(step) - 1e-9);
-    const text = value.toFixed(decimals);
+    const text = value.toFixed(stepDecimals(step));
     return /^-0(\.0+)?$/.test(text) ? text.substring(1) : text;
 }
 

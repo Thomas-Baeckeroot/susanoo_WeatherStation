@@ -117,10 +117,15 @@ def value_range(buckets):
     return low, high
 
 
+def step_decimals(step):
+    """Decimals that write every multiple of `step` exactly: 5 -> 0, 2.5 -> 1, 0.25 -> 2."""
+    text = ("%.10f" % step).rstrip("0")
+    return len(text) - text.index(".") - 1
+
+
 def format_number(value, step):
-    decimals = 0 if step >= 1 else int(math.ceil(-math.log10(step) - 1e-9))
-    text = "%.*f" % (decimals, value)
-    return "0" if text in ("-0", "-0.0", "-0.00") else text
+    text = "%.*f" % (step_decimals(step), value)
+    return text[1:] if text.startswith("-") and float(text) == 0 else text
 
 
 def escape(text):

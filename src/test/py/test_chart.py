@@ -84,6 +84,16 @@ class NiceTicksTest(unittest.TestCase):
         self.assertEqual("2.5", chart.format_number(2.5, 0.5))
         self.assertEqual("0", chart.format_number(-0.0001, 1))
 
+    def test_labels_keep_the_decimals_of_the_step(self):
+        # Steps 2.5 / 0.25 / 25: every label shows its value, not a rounded one (12.5 is not '12' or '13')
+        ticks, step = chart.nice_ticks(10.2, 21.7, 5)
+        self.assertEqual(2.5, step)
+        self.assertEqual(["10.0", "12.5", "15.0", "17.5", "20.0", "22.5"],
+                         [chart.format_number(tick, step) for tick in ticks])
+        self.assertEqual("0.75", chart.format_number(0.75, 0.25))
+        self.assertEqual("1025", chart.format_number(1025.0, 25))
+        self.assertEqual("0.0", chart.format_number(-0.01, 0.5))
+
 
 class FetchBucketsTest(unittest.TestCase):
 
