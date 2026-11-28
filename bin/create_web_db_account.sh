@@ -56,6 +56,15 @@ ini_setting() {
         }' "${file}" 2> /dev/null || true
 }
 
+# On a Synology NAS, a new file in a home folder gets the ACL of its folder whatever its mode: that ACL then rules
+# who can read it ('+' after the mode in 'ls -l'), e.g. the administrators and users given Read on all homes
+note_acl() {
+    if [ "$(run_as "$1" ls -ld "$2" | cut -c11)" = "+" ]; then
+        printf -- "Note: an ACL, inherited from its folder, rules who can read %s (not its mode). See it with:\n" "$2"
+        printf -- "    /usr/syno/bin/synoacltool -get %s\n" "$2"
+    fi
+}
+
 valid_name() {
     [[ "$1" =~ ^[A-Za-z0-9_]+$ ]] || { echo "Invalid $2: '$1'" >&2; exit 1; }
 }
@@ -139,10 +148,12 @@ if [ -f "${WEB_CONFIG}" ] && ! [ -L "${WEB_CONFIG}" ]; then
 fi
 run_as "${WEB_USER}" mv -f "${NEW_CONFIG}" "${WEB_CONFIG}"
 printf -- "Web server config written (mode 600): its CGI scripts use the new account from their next request.\n"
+note_acl "${WEB_USER}" "${WEB_CONFIG}"
 
 # The web server no longer reads the collector's config: private to the collector from now on. Copied, then
 # renamed over the original: that also gives it to the collector if another user owned it.
 if [ -f "${COLLECTOR_CONFIG}" ] && [ "${COLLECTOR_USER}" != "${WEB_USER}" ]; then
     run_as "${COLLECTOR_USER}" sh -c 'umask 077 && cp "$1" "$1.tmp" && chmod 600 "$1.tmp" && mv -f "$1.tmp" "$1"' sh "${COLLECTOR_CONFIG}"
     printf -- "Collector config made private: %s\n" "${COLLECTOR_CONFIG}"
+    note_acl "${COLLECTOR_USER}" "${COLLECTOR_CONFIG}"
 fi
