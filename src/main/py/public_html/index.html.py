@@ -3,6 +3,7 @@
 
 import cgi
 import db_module
+import html
 import locale
 import logging
 import os
@@ -103,12 +104,16 @@ try:
             # Camera folder = first path component; sensor names are VARBINARY(8) and may be truncated
             camera = filepath_data.split("/")[0]
             result = urllib.parse.urlencode({"s": camera}, quote_via=urllib.parse.quote_plus)
+            # The labels and paths may come from a remote station's database: escaped, and a name without date
+            # must not break the whole page
+            taken = re.search(r"(\d{4}-\d{2}-\d{2}.\d{2}-\d{2})", filepath_data)
             camera_row = \
                 camera_row + \
                 "<td><a href=\"/html/capture.html?" + result + \
-                "\"><img class=\"loading\" fetchpriority=\"high\" src=\"captures/" + filepath_data + \
+                "\"><img class=\"loading\" fetchpriority=\"high\" src=\"captures/" + \
+                html.escape(urllib.parse.quote(filepath_data)) + \
                 "\" width=\"360em\" height=\"270em\" style=\"background-color: lightgray\" /></a><br/>" + \
-                sensor_label + "<br/>" + re.findall(r"(\d{4}-\d{2}-\d{2}.\d{2}-\d{2})", filepath_data)[0] + "</td>"
+                html.escape(sensor_label or "") + "<br/>" + (taken.group(1) if taken else "") + "</td>"
 
         elif priority > 10:
             if priority > 70:
@@ -122,7 +127,8 @@ try:
                 style_value = ""
 
             sensor_list = sensor_list + "<tr style=\"border: .069em solid lightgray;" + style_row + "\">"
-            sensor_list = sensor_list + "\n\t<td style=\"padding-left: 1em;padding-right: 1em;\">" + sensor_label
+            sensor_list = sensor_list + "\n\t<td style=\"padding-left: 1em;padding-right: 1em;\">" + \
+                html.escape(sensor_label or "")
             if sensor_name in last_values:
                 (epochdate, value) = last_values[sensor_name]
                 if oldest_date < epochdate:
@@ -132,7 +138,7 @@ try:
                 sensor_list =\
                     sensor_list + \
                     "</td>\n\t<td style=\"text-align: center;" + \
-                    style_value + "\">" + str(value) + " " + unit + "</td>\n" + \
+                    style_value + "\">" + str(value) + " " + html.escape(unit or "") + "</td>\n" + \
                     "\t<td style=\"text-align: center;font-size: x-small;\">" + \
                     date_str + \
                     "</td>\n\t<td style=\"text-align: center;\">" + \
