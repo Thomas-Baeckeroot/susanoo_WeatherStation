@@ -5,7 +5,9 @@ Stdlib only. Run from the repository root with any python3 >= 3.7:
 """
 import configparser
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "main", "py")))
@@ -49,6 +51,30 @@ class RelativePathTest(unittest.TestCase):
             self.assertIsNone(picture_sync.relative_path(path), path)
 
 
+class CameraFolderTest(unittest.TestCase):
+
+    def test_only_inside_the_camera_folder(self):
+        self.assertEqual(PICTURE, picture_sync.picture_of_camera(PICTURE, "cam1"))
+        self.assertIsNone(picture_sync.picture_of_camera(PICTURE, "cam"))  # 'cam1/...' is not in 'cam/'
+        self.assertIsNone(picture_sync.picture_of_camera("cam2/2026/x.jpg", "cam1"))  # another camera's folder
+        self.assertIsNone(picture_sync.picture_of_camera("cam1/../cam2/x.jpg", "cam1"))
+        self.assertIsNone(picture_sync.picture_of_camera(None, "cam1"))
+
+    def test_symlink_planted_under_captures(self):
+        # A link copied from a remote (before --no-links) could lead a later copy out of the captures folder
+        root = tempfile.mkdtemp(prefix="picture-sync-test-")
+        try:
+            captures = os.path.join(root, "captures")
+            os.makedirs(os.path.join(captures, "cam1", "2026"))
+            os.makedirs(os.path.join(root, "ssh"))
+            os.symlink(os.path.join(root, "ssh"), os.path.join(captures, "cam1", "evil"))
+            self.assertTrue(picture_sync.inside(captures, "cam1/2026/x.jpg"))
+            self.assertTrue(picture_sync.inside(captures, "cam1/new/x.jpg"))  # folders not created yet
+            self.assertFalse(picture_sync.inside(captures, "cam1/evil/authorized_keys"))
+        finally:
+            shutil.rmtree(root)
+
+
 class CommandsTest(unittest.TestCase):
     SETTINGS = ("meteo-sync", 22, ".")
 
@@ -62,11 +88,14 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("BatchMode=yes", rsh)  # from cron: never prompts
         self.assertIn("ConnectTimeout=10", rsh)
         self.assertEqual("60", command[command.index("--timeout") + 1])
+        # Never the remote's symlinks: --no-links after --archive (which includes --links)
+        self.assertGreater(command.index("--no-links"), command.index("--archive"))
 
     def test_camera_folder(self):
         command = picture_sync.camera_folder_command(self.SETTINGS, "h", "cam1", "/home/meteo/meteo/captures/cam1")
         self.assertEqual(["meteo-sync@h:./cam1/", "/home/meteo/meteo/captures/cam1/"], command[-2:])
         self.assertIn("--size-only", command)
+        self.assertGreater(command.index("--no-links"), command.index("--archive"))
         legacy = picture_sync.camera_folder_command(("web", 22, "/home/pi/meteo/captures"), "h", "cam1", "/d/")
         self.assertEqual(["web@h:/home/pi/meteo/captures/cam1/", "/d/"], legacy[-2:])
 

@@ -179,10 +179,15 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
         log.warning("\tNo picture recorded for '{0}' on '{1}': nothing to copy".format(sensor_name, remote_server_src))
         return
     (filepath_last_src, filepath_data_src) = row
-    if picture_sync.relative_path(filepath_last_src) is None or picture_sync.relative_path(sensor_name) is None:
-        # From the remote's database: never a path out of the captures folders (e.g. '../../.ssh/...')
-        log.error("\tRefused picture path '{0}' of '{1}' on '{2}'".format(filepath_last_src, sensor_name,
-                                                                         remote_server_src))
+    captures_root = utils.get_home() + "/meteo/captures"
+    # From the remote's database: only paths inside the folder of this camera (never '../../.ssh/...', nor another
+    # camera's folder), also once symlinks are resolved. filepath_data is shown on the index page.
+    if picture_sync.relative_path(sensor_name) is None \
+            or picture_sync.picture_of_camera(filepath_last_src, sensor_name) is None \
+            or picture_sync.picture_of_camera(filepath_data_src, sensor_name) is None \
+            or not picture_sync.inside(captures_root, filepath_last_src):
+        log.error("\tRefused picture paths ('{0}', '{1}') of '{2}' on '{3}'".format(
+            filepath_last_src, filepath_data_src, sensor_name, remote_server_src))
         return
     log.debug("\t(..._last_src  , ..._data_src  ) = (\t'" + filepath_last_src + "',\t'" + filepath_data_src + "')")
     log.debug("\t(..._last_local, ..._data_local) = (\t'" + filepath_last_local + "',\t'" + filepath_data_local + "')")
@@ -198,7 +203,7 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
     settings = picture_sync.remote_settings(utils.get_config(), remote_server_src)
 
     log.info("\tCopying the newest picture...")
-    destination_file = utils.get_home() + "/meteo/captures/" + filepath_last_src
+    destination_file = captures_root + "/" + filepath_last_src
     create_folders_if_required(destination_file)
     command = picture_sync.last_picture_command(settings, remote_server_src, filepath_last_src, destination_file)
     def update_local_captures():
@@ -229,7 +234,7 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
 
     log.info("\tStarting rsync process...")  # if remote remained offline, previous pictures may miss...
     rsync_return_code = subprocess.call(picture_sync.camera_folder_command(
-        settings, remote_server_src, sensor_name, utils.get_home() + "/meteo/captures/" + sensor_name))
+        settings, remote_server_src, sensor_name, captures_root + "/" + sensor_name))
     if rsync_return_code != 0:
         log.error("\trsync returned code '" + str(rsync_return_code) + "' different from success '0'...")
     else:

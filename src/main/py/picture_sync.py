@@ -12,8 +12,13 @@ Older stations: the master logged in as the remote's web user, which then needed
 to the internet, must have none), with absolute paths. Still the default below, until every remote has its
 dedicated account.
 
+The master trusts a remote less than itself: paths from the remote's database are checked (picture_of_camera(),
+inside()), and symlinks are never copied (--no-links): a remote could otherwise plant a link to a folder of the
+master (e.g. ~/.ssh) under its captures, through which the next copy would write.
+
 Kept free of the sensors' modules: tested in src/test/py/test_picture_sync.py.
 """
+import os
 
 LEGACY_USER = "web"
 LEGACY_CAPTURES_FOLDER = "/home/pi/meteo/captures"
@@ -46,6 +51,19 @@ def relative_path(path):
     return path
 
 
+def picture_of_camera(path, camera):
+    """`path` if it is a plain relative path inside the folder of `camera`, else None: a remote's camera must not
+    write into the folder of another camera (another remote's, or the master's own)."""
+    path = relative_path(path)
+    return path if path is not None and path.startswith(camera + "/") else None
+
+
+def inside(folder, path):
+    """True when `path`, relative to `folder`, really is inside it once symlinks are resolved."""
+    root = os.path.realpath(folder)
+    return os.path.realpath(os.path.join(root, path)).startswith(root + os.sep)
+
+
 def rsync_command(settings, host, source, destination, options):
     user, ssh_port, folder = settings
     return (["rsync"] + list(options) +
@@ -58,7 +76,7 @@ def rsync_command(settings, host, source, destination, options):
 def last_picture_command(settings, host, picture, destination_file):
     """Copy of the newest picture alone (`picture` relative to the captures folder): shown at once on the index
     page, while the whole folder may take long to catch up after an outage."""
-    return rsync_command(settings, host, picture, destination_file, ["--archive"])
+    return rsync_command(settings, host, picture, destination_file, ["--archive", "--no-links"])
 
 
 def camera_folder_command(settings, host, camera, destination_folder):
@@ -67,4 +85,5 @@ def camera_folder_command(settings, host, camera, destination_folder):
     No overall time limit: catching up after a long outage may take hours (the values of the remotes are still
     synchronised meanwhile, see remote_sync_lock() in periodical_sensor_reading.py)."""
     return rsync_command(settings, host, camera + "/", destination_folder.rstrip("/") + "/",
-                         ["--recursive", "--archive", "--verbose", "--compress", "--size-only", "--perms"])
+                         ["--recursive", "--archive", "--no-links", "--verbose", "--compress", "--size-only",
+                          "--perms"])
