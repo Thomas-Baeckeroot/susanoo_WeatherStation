@@ -40,12 +40,17 @@ L_WEB_USER="$2"
 source "${L_SCRIPT_DIR}/helper_functions.sh"
 
 # TODO Create a variable that replaces '${L_HOME}/../${L_WEB_USER}' by direct '${HOME_WEB_USER}' (without '..')
-L_WEB_ROOT="${L_HOME}/../${L_WEB_USER}/public_html"
+L_WEB_HOME="${L_HOME}/../${L_WEB_USER}"
+L_WEB_ROOT="${L_WEB_HOME}/public_html"
 L_PAGES="${L_HOME}/meteo/src/main/py/public_html"
 L_OWNER=$(ls -ld "${L_HOME}/meteo" | awk '{print $3}')  # the collector user
 L_SCRIPT="${L_SCRIPT_DIR}/create_server_pages.sh"  # not $0: install.sh sources this script
 if [ "$(id -u)" -eq 0 ] && [ "${L_OWNER}" != "root" ]; then
-    # Run by an administrator with sudo: root only creates the folders, the links are created as their owner
+    # Run by an administrator with sudo: root only creates the folders, the links are created as their owner.
+    # Debian 12 / Raspberry Pi OS Bookworm create private home folders (700): the owner needs the traverse right
+    # (x, without listing) on the web user's one to reach the web root. Only when missing: on a Synology NAS,
+    # chmod may replace the ACL of the folder.
+    sudo -H -u "${L_OWNER}" test -x "${L_WEB_HOME}" || chmod o+x "${L_WEB_HOME}"
     mkdir -p "${L_WEB_ROOT}/html"
     chown "${L_OWNER}" "${L_WEB_ROOT}" "${L_WEB_ROOT}/html"
     chmod 755 "${L_WEB_ROOT}" "${L_WEB_ROOT}/html"
@@ -57,9 +62,12 @@ if [ "$(id -un)" != "${L_OWNER}" ]; then
         "${L_OWNER}" "${L_OWNER}" "${L_SCRIPT}" "${L_HOME}" "${L_WEB_USER}"
     exit 1
 fi
-if [ ! -d "${L_WEB_ROOT}/html" ] || [ ! -w "${L_WEB_ROOT}" ] || [ ! -w "${L_WEB_ROOT}/html" ]; then
-    # First time (or a web root created by an older version of this script, owned by root): needs root
-    if ! { sudo mkdir -p "${L_WEB_ROOT}/html" &&
+if [ ! -x "${L_WEB_HOME}" ] || [ ! -d "${L_WEB_ROOT}/html" ] || [ ! -w "${L_WEB_ROOT}" ] \
+        || [ ! -w "${L_WEB_ROOT}/html" ]; then
+    # First time (or a web root created by an older version of this script, owned by root): needs root. The
+    # traverse right on the web user's home: see above
+    if ! { { [ -x "${L_WEB_HOME}" ] || sudo chmod o+x "${L_WEB_HOME}"; } &&
+           sudo mkdir -p "${L_WEB_ROOT}/html" &&
            sudo chown "${L_OWNER}" "${L_WEB_ROOT}" "${L_WEB_ROOT}/html" &&
            sudo chmod 755 "${L_WEB_ROOT}" "${L_WEB_ROOT}/html"; }; then
         printf -- "Could not create '%s' with sudo: run this script once as root (sudo %s %s %s)\n" \
