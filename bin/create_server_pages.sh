@@ -12,7 +12,8 @@ set -e
 #   member of an administrators / sudo group (on a Synology NAS, 'administrators' can write nearly every shared
 #   folder and use sudo).
 # - The collector user owns the code the links point to: owning the web root as well gives it no extra power, and
-#   lets it add the links of new pages without root. Only the first creation of the folders needs sudo.
+#   lets it add the links of new pages without root. Only the first creation of the folders needs root: where
+#   the collector user cannot use sudo (e.g. a Synology NAS), an administrator runs this script once with sudo.
 # - WEB_USER needs read access to the repository (pages, captures). On a Synology NAS, the home folders have
 #   ACLs: give WEB_USER the Read permission on the repository folder (File Station > Properties > Permission,
 #   applied to this folder, sub-folders and files). On Raspberry Pi OS (Bookworm and later), home folders are
@@ -40,16 +41,29 @@ source "${L_SCRIPT_DIR}/helper_functions.sh"
 L_WEB_ROOT="${L_HOME}/../${L_WEB_USER}/public_html"
 L_PAGES="${L_HOME}/meteo/src/main/py/public_html"
 L_OWNER=$(ls -ld "${L_HOME}/meteo" | awk '{print $3}')  # the collector user
+L_SCRIPT="${L_SCRIPT_DIR}/create_server_pages.sh"  # not $0: install.sh sources this script
+if [ "$(id -u)" -eq 0 ] && [ "${L_OWNER}" != "root" ]; then
+    # Run by an administrator with sudo: root only creates the folders, the links are created as their owner
+    mkdir -p "${L_WEB_ROOT}/html"
+    chown "${L_OWNER}" "${L_WEB_ROOT}" "${L_WEB_ROOT}/html"
+    chmod 755 "${L_WEB_ROOT}" "${L_WEB_ROOT}/html"
+    printf -- "Folder '%s' owned by '%s', read-only for '%s'\n" "${L_WEB_ROOT}" "${L_OWNER}" "${L_WEB_USER}"
+    exec sudo -H -u "${L_OWNER}" bash "${L_SCRIPT}" "${L_HOME}" "${L_WEB_USER}"
+fi
 if [ "$(id -un)" != "${L_OWNER}" ]; then
     printf -- "Run this script as '%s', owner of the repository (e.g.: sudo -u %s %s %s %s)\n" \
-        "${L_OWNER}" "${L_OWNER}" "$0" "${L_HOME}" "${L_WEB_USER}"
+        "${L_OWNER}" "${L_OWNER}" "${L_SCRIPT}" "${L_HOME}" "${L_WEB_USER}"
     exit 1
 fi
 if [ ! -d "${L_WEB_ROOT}/html" ] || [ ! -w "${L_WEB_ROOT}" ] || [ ! -w "${L_WEB_ROOT}/html" ]; then
-    # First time (or a web root created by an older version of this script, owned by root): needs sudo
-    sudo mkdir -p "${L_WEB_ROOT}/html"
-    sudo chown "${L_OWNER}" "${L_WEB_ROOT}" "${L_WEB_ROOT}/html"
-    sudo chmod 755 "${L_WEB_ROOT}" "${L_WEB_ROOT}/html"
+    # First time (or a web root created by an older version of this script, owned by root): needs root
+    if ! { sudo mkdir -p "${L_WEB_ROOT}/html" &&
+           sudo chown "${L_OWNER}" "${L_WEB_ROOT}" "${L_WEB_ROOT}/html" &&
+           sudo chmod 755 "${L_WEB_ROOT}" "${L_WEB_ROOT}/html"; }; then
+        printf -- "Could not create '%s' with sudo: run this script once as root (sudo %s %s %s)\n" \
+            "${L_WEB_ROOT}" "${L_SCRIPT}" "${L_HOME}" "${L_WEB_USER}"
+        exit 1
+    fi
     printf -- "Folder '%s' created, owned by '%s', read-only for '%s'\n" "${L_WEB_ROOT}" "${L_OWNER}" "${L_WEB_USER}"
 fi
 
