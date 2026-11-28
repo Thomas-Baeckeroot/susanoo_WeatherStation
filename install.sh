@@ -64,13 +64,20 @@ function collector_db_setting() {
     }' "${COLLECTOR_CONFIG}"
 }
 
-# Replaces the password of the [DATABASE] section of the collector's config (kept private). Given to awk in its
-# environment, readable by its user only, not as an argument ('-v'): anyone can read the arguments (e.g. 'ps').
+# Sets the password of the [DATABASE] section of the collector's config (kept private): replaces its line, or adds
+# one at the end of the section (or the section itself) when there is none. Given to awk in its environment,
+# readable by its user only, not as an argument ('-v'): anyone can read the arguments (e.g. 'ps').
 function set_collector_db_password() {
   (umask 077 && DB_PASSWORD="$1" awk '
-    /^[ \t]*\[/ { in_db = (tolower($0) ~ /^[ \t]*\[database\]/) }
-    in_db && tolower($0) ~ /^[ \t]*password[ \t]*=/ { print "password = " ENVIRON["DB_PASSWORD"]; next }
-    { print }' "${COLLECTOR_CONFIG}" > "${COLLECTOR_CONFIG}.tmp")
+    function add() { if (in_db && !done) { print "password = " ENVIRON["DB_PASSWORD"]; done = 1 } }
+    /^[ \t]*\[/ { add(); in_db = (tolower($0) ~ /^[ \t]*\[database\]/); if (in_db) seen = 1 }
+    in_db && tolower($0) ~ /^[ \t]*password[ \t]*=/ {
+      if (!done) print "password = " ENVIRON["DB_PASSWORD"]
+      done = 1; next
+    }
+    { print }
+    END { add(); if (!seen) { print ""; print "[DATABASE]"; print "password = " ENVIRON["DB_PASSWORD"] } }
+    ' "${COLLECTOR_CONFIG}" > "${COLLECTOR_CONFIG}.tmp")
   mv -f "${COLLECTOR_CONFIG}.tmp" "${COLLECTOR_CONFIG}"
 }
 
@@ -178,10 +185,18 @@ if ask_confirmation "Should we create database?" "yes"; then
   DB_NAME="${DB_NAME:-weather_station}"  # default of the Python code
   DB_USER=$(collector_db_setting user)
   DB_USER="${DB_USER:-${INSTALL_USER}}"
+  # Written into SQL below (names between backquotes, a string)
+  [[ "${DB_NAME}" =~ ^[A-Za-z0-9_]+$ ]] || { printf -- "Invalid database name: '%s'\n" "${DB_NAME}" >&2; exit 1; }
+  [[ "${DB_USER}" =~ ^[A-Za-z0-9_.-]+$ ]] || { printf -- "Invalid database user: '%s'\n" "${DB_USER}" >&2; exit 1; }
   DB_PASSWORD=$(collector_db_setting password)
   if [ -z "${DB_PASSWORD}" ] || [ "${DB_PASSWORD}" = "SetRandomPassword123" ]; then
     DB_PASSWORD=$(random_db_password)
     set_collector_db_password "${DB_PASSWORD}"
+    # Read back before the account gets it: a password stored nowhere would lock the collector out
+    if [ "$(collector_db_setting password)" != "${DB_PASSWORD}" ]; then
+      printf -- "Could not write the new password into %s: the database is unchanged\n" "${COLLECTOR_CONFIG}" >&2
+      exit 1
+    fi
   fi
   { printf -- "%s\n" "CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\`;"
     sql_set_account_password "\`${DB_USER}\`@\`localhost\`" "${DB_PASSWORD}"
@@ -189,8 +204,16 @@ if ask_confirmation "Should we create database?" "yes"; then
   } | sudo mariadb -u root --show-warnings
   unset DB_PASSWORD
   # To check users:        SELECT Host, User FROM mysql.user;
-  sudo mariadb -u root "${DB_NAME}" < "${SCRIPT_DIR}/bin/db_initialization1_tables.sql"
-  sudo mariadb -u root "${DB_NAME}" < "${SCRIPT_DIR}/bin/db_initialization2_data.sql"
+  # The initial schema and data only on a new database: their statements are not idempotent, and re-running
+  # install.sh on an existing station would stop here. Later schema changes are migrations (db_migrate.sh).
+  TABLES=$(sudo mariadb -u root -N -e "SELECT COUNT(*) FROM information_schema.tables
+                                       WHERE table_schema = '${DB_NAME}' AND table_name = 'raw_measures'")
+  if [ "${TABLES}" = "0" ]; then
+    sudo mariadb -u root "${DB_NAME}" < "${SCRIPT_DIR}/bin/db_initialization1_tables.sql"
+    sudo mariadb -u root "${DB_NAME}" < "${SCRIPT_DIR}/bin/db_initialization2_data.sql"
+  else
+    printf -- "Database '%s' already initialised: only its pending migrations are applied\n" "${DB_NAME}"
+  fi
   "${SCRIPT_DIR}/bin/db_migrate.sh"
   MYSQL="sudo mariadb -u root" PY_VENV="${PY_VENV}" "${SCRIPT_DIR}/bin/create_web_db_account.sh" "${INSTALL_USER}" "${WEB_USER}"
 
