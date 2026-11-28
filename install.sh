@@ -212,6 +212,12 @@ if ask_confirmation "Should we create database?" "yes"; then
   printf -- "\n"
 fi
 
+# The master copies the pictures through an account of this station dedicated to it, which may only read them:
+# never as the web user, which has no shell (see bin/create_capture_sync_account.sh)
+printf -- "\nIf a master station copies the pictures of this one: copy the public key of the master's\n"
+printf -- "collector user here (e.g. ~meteo/.ssh/id_rsa.pub on the NAS), then run:\n"
+printf -- "$ sudo FROM=<master's address> %s/bin/create_capture_sync_account.sh <that key file>\n\n" "${SCRIPT_DIR}"
+
 
 printf -- "\n\n*** Setup startup to launch Web server... ***\n"
 # get location of '/etc/rc.d' for this system:

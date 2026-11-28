@@ -9,6 +9,7 @@ import public_html.db_module as db_module
 import logging
 import os
 import pathlib
+import picture_sync
 import pymysql
 import sensors_functions as func
 import subprocess
@@ -60,12 +61,8 @@ def consolidate_from_raw(curs, sensor, period):
 SYNC_LOCKS_FOLDER = utils.get_home() + "/.susanoo-sync-locks"
 SYNC_BATCH_SIZE = 3000  # rows copied per remote sensor and per run: catches up a long outage in small steps
 SENSOR_PARAMETERS = ("sensor_label", "decimals", "cumulative", "unit", "consolidated")
-# scp / rsync run from cron: never prompt, and give up on a dead link (WiFi loss) within ~1 min instead of
-# hanging until the TCP keepalive (2 h by default)
-SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-               "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
-# Copy of a single picture (a few MB): also covers a remote that stays connected but stops sending
-SCP_TIMEOUT_SECONDS = 300
+# Copy of the newest picture alone (a few MB): also covers a remote that stays connected but stops sending
+LAST_PICTURE_TIMEOUT_SECONDS = 300
 
 
 @contextlib.contextmanager
@@ -182,6 +179,11 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
         log.warning("\tNo picture recorded for '{0}' on '{1}': nothing to copy".format(sensor_name, remote_server_src))
         return
     (filepath_last_src, filepath_data_src) = row
+    if picture_sync.relative_path(filepath_last_src) is None or picture_sync.relative_path(sensor_name) is None:
+        # From the remote's database: never a path out of the captures folders (e.g. '../../.ssh/...')
+        log.error("\tRefused picture path '{0}' of '{1}' on '{2}'".format(filepath_last_src, sensor_name,
+                                                                         remote_server_src))
+        return
     log.debug("\t(..._last_src  , ..._data_src  ) = (\t'" + filepath_last_src + "',\t'" + filepath_data_src + "')")
     log.debug("\t(..._last_local, ..._data_local) = (\t'" + filepath_last_local + "',\t'" + filepath_data_local + "')")
 
@@ -190,28 +192,15 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
         return
     # else:  # filepath_last_src != filepath_last_local:
     log.info(f"\tNew picture has been detected. Starting copying from '{remote_server_src}' to local...")
-    config = utils.get_config()
-    rsync_user = config.get('remote:' + remote_server_src, 'rsync_user', fallback="web")
-    ssh_port = config.getint('remote:' + remote_server_src, 'ssh_port', fallback=22)
-    # rsync connection relies on ssh connection. No password authentication is implemented here.
-    # Authentication is done by keys:
-    # Public key ~/.ssh/id_rsa.pub from local user should be added into ~/.ssh/authorized_keys of remote source.
+    # rsync over ssh, authenticated by the ssh key of this (master) station's user, as a dedicated account of the
+    # remote that can only read its captures folder: see picture_sync.py and bin/create_capture_sync_account.sh.
+    # Two runs never copy the same camera at once: see remote_sync_lock()
+    settings = picture_sync.remote_settings(utils.get_config(), remote_server_src)
 
-    # remote_server_src_regex = "\"[r]sync(.*)" + remote_server_src.replace(".", "\.") + "\""
-    # rsync_already_running = subprocess.call(["ps", "-ef", "|", "grep", "-E", remote_server_src_regex], shell=True)  # fixme Always return 0. To be fixed...
-    # log.debug("\t" + str(rsync_already_running) + " <-- 'ps -ef | grep -E " + remote_server_src_regex + "'")
-    # if rsync_already_running == 0:
-    #     log.info("\tAnother rsync process is detected still running for regex " + remote_server_src_regex
-    #           + " ('ps|grep' returned code " + str(rsync_already_running) + ").")
-    #     return
-
-    log.info("\tStarting file copy process (scp)...")
+    log.info("\tCopying the newest picture...")
     destination_file = utils.get_home() + "/meteo/captures/" + filepath_last_src
     create_folders_if_required(destination_file)
-    command = ["scp",
-               "-P", str(ssh_port)] + SSH_OPTIONS + [
-               rsync_user + "@" + remote_server_src + ":/home/pi/meteo/captures/" + filepath_last_src,
-               destination_file]
+    command = picture_sync.last_picture_command(settings, remote_server_src, filepath_last_src, destination_file)
     def update_local_captures():
         log.info("\tUpdating local db with values from remote...")
         curs_dest = conn_local_dest.cursor()
@@ -222,37 +211,25 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
         log.info("\tLocal db updated with ('" + filepath_last_src + "', '" + filepath_data_src + "').")
 
     try:
-        cp_return_code = subprocess.call(command, timeout=SCP_TIMEOUT_SECONDS)
+        cp_return_code = subprocess.call(command, timeout=LAST_PICTURE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        # scp has been killed (e.g. weak WiFi, the picture needs more than SCP_TIMEOUT_SECONDS): rsync below, which
-        # only gives up after 60 s without any transfer, still copies the pictures, this one included. Returning
-        # here instead would retry the same scp at every run, and never synchronise that camera any more.
-        log.error("\tscp did not complete within {0} s, command was: {1}".format(SCP_TIMEOUT_SECONDS, command))
+        # Killed (e.g. weak WiFi, the picture needs more than LAST_PICTURE_TIMEOUT_SECONDS): the copy of the folder
+        # below, which only gives up after 60 s without any transfer, still copies the pictures, this one
+        # included. Returning here instead would retry the same copy at every run, and never synchronise that
+        # camera any more.
+        log.error("\tNewest picture not copied within {0} s, command was: {1}".format(LAST_PICTURE_TIMEOUT_SECONDS,
+                                                                                     command))
         cp_return_code = None
-    log.info("\tscp terminated with return code " + str(cp_return_code))
+    log.info("\tCopy of the newest picture terminated with return code " + str(cp_return_code))
     if cp_return_code == 0:
         update_local_captures()
     elif cp_return_code is not None:
         log.info("\tAn error occured, command was: " + str(command))
-        # For more details, add verbosity to command with option '-v'
-        # Return codes can be seen there: https://support.microfocus.com/kb/doc.php?id=7021696
+        # For more details, add verbosity to command with option '-v'; rsync's exit codes: 'man rsync'
 
     log.info("\tStarting rsync process...")  # if remote remained offline, previous pictures may miss...
-    rsync_return_code = subprocess.call(
-        ["rsync",
-         "--recursive",  # -[r]avz
-         "--archive",  # -r[a]vz
-         "--verbose",  # -ra[v]z
-         "--compress",  # -rav[z]
-         "--size-only",
-         "--perms",  # preserve permissions
-         "--rsh", " ".join(["ssh", "-p", str(ssh_port)] + SSH_OPTIONS),
-         # "--time-limit", "1",  # not working on some distros (exemple: Synology NAS)
-         # No overall time limit: catching up after a long outage may legitimately take hours
-         # (the values of the remotes are still synchronised meanwhile, see remote_sync_lock())
-         "--timeout", "60",  # if network is not good, we prefer exit quickly and let next execution finishing.
-         rsync_user + "@" + remote_server_src + ":/home/pi/meteo/captures/" + sensor_name + "/",
-         utils.get_home() + "/meteo/captures/" + sensor_name + "/"])
+    rsync_return_code = subprocess.call(picture_sync.camera_folder_command(
+        settings, remote_server_src, sensor_name, utils.get_home() + "/meteo/captures/" + sensor_name))
     if rsync_return_code != 0:
         log.error("\trsync returned code '" + str(rsync_return_code) + "' different from success '0'...")
     else:

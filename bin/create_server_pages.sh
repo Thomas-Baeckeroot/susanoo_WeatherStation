@@ -20,6 +20,8 @@ set -e
 #   private (700): 'chmod o+x' the collector's home so that WEB_USER can reach the repository; keep the
 #   collector's config private (600, see create_web_db_account.sh).
 # - The database: see create_web_db_account.sh (read-only account and private config for the web server).
+# - Nothing logs in as WEB_USER, which therefore needs no shell: on a remote station, the master copies the
+#   pictures through an account dedicated to it, which may only read them (create_capture_sync_account.sh).
 
 # Check if the script has received exactly 2 arguments
 if [ "$#" -ne 2 ]; then
