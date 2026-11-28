@@ -301,12 +301,10 @@ function renderSummary(data) {
         sum += bucket[1] * bucket[4];
         count += bucket[4];
     }
-    const minDate = new Date(min[0] * 1000);
-    const maxDate = new Date(max[0] * 1000);
-    const when = (date) => data.step >= 86400 ? formatDate(date) : formatDate(date) + " " + formatTime(date);
+    // The bucket holding the extreme value, not a time: the value may have been measured anywhere in it
     $("stats").innerHTML = [
-        "Min <b>" + escapeHtml(formatValue(min[2], sensor)) + "</b> " + escapeHtml(when(minDate)),
-        "Max <b>" + escapeHtml(formatValue(max[3], sensor)) + "</b> " + escapeHtml(when(maxDate)),
+        "Min <b>" + escapeHtml(formatValue(min[2], sensor)) + "</b> " + escapeHtml(formatBucket(min, data.step)),
+        "Max <b>" + escapeHtml(formatValue(max[3], sensor)) + "</b> " + escapeHtml(formatBucket(max, data.step)),
         "Moyenne <b>" + escapeHtml(formatValue(sum / count, sensor)) + "</b>",
         count + " mesures" + (data.sample ? " (une toutes les " + Math.round(data.sample / 60) + " min)" : ""),
     ].map((text) => "<span>" + text + "</span>").join("");
