@@ -3,6 +3,13 @@ set -e
 set +x
 # set -x
 
+# Run as the data-collector user (e.g. pi), owner of this repository: the script uses sudo itself where needed.
+# As root, the configs, the web root and its links would be created in root's home folder, owned by root.
+if [ "$(id -u)" -eq 0 ]; then
+  printf -- "Run this script as the data-collector user (e.g. pi), without sudo: it uses sudo itself.\n" >&2
+  exit 1
+fi
+
 # Constants
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 printf -- "Script directory: '%s'\n" "${SCRIPT_DIR}"
@@ -24,7 +31,14 @@ function install_config_files() {
     (umask 077 && cp "${SCRIPT_DIR}/bin/susanoo_WeatherStation_template.conf" "${COLLECTOR_CONFIG}")
     printf -- "New config file has been copied for user collecting the sensors data.\n"
   fi
-  chmod 600 "${COLLECTOR_CONFIG}"
+  # Private, unless the web server still reads it through a link (older installs): it would lose its database
+  # access. bin/create_web_db_account.sh first gives it a config of its own, then makes this one private.
+  if sudo -H -u "${WEB_USER}" sh -c 'test -L "${HOME}/.config/susanoo_WeatherStation.conf"'; then
+    printf -- "WARNING: the web server's config is a link to this one, which stays readable by it until\n"
+    printf -- "bin/create_web_db_account.sh gives it its own (run below if the database is created).\n"
+  else
+    chmod 600 "${COLLECTOR_CONFIG}"
+  fi
   printf -- "After install script is done, adjust it with:\n"
   printf -- "vi %s\n\n" "${COLLECTOR_CONFIG}"
   read -r -p "Press Enter to continue..."
