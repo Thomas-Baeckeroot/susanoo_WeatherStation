@@ -181,11 +181,12 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
     (filepath_last_src, filepath_data_src) = row
     captures_root = utils.get_home() + "/meteo/captures"
     # From the remote's database: only paths inside the folder of this camera (never '../../.ssh/...', nor another
-    # camera's folder), also once symlinks are resolved. filepath_data is shown on the index page.
+    # camera's folder), also once symlinks are resolved: checked against the camera folder itself, which may be a
+    # link made on this master (e.g. to another volume). filepath_data is shown on the index page.
     if picture_sync.relative_path(sensor_name) is None \
             or picture_sync.picture_of_camera(filepath_last_src, sensor_name) is None \
             or picture_sync.picture_of_camera(filepath_data_src, sensor_name) is None \
-            or not picture_sync.inside(captures_root, filepath_last_src):
+            or not picture_sync.inside(captures_root + "/" + sensor_name, filepath_last_src[len(sensor_name) + 1:]):
         log.error("\tRefused picture paths ('{0}', '{1}') of '{2}' on '{3}'".format(
             filepath_last_src, filepath_data_src, sensor_name, remote_server_src))
         return

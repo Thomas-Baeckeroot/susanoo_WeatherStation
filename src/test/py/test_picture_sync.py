@@ -71,6 +71,12 @@ class CameraFolderTest(unittest.TestCase):
             self.assertTrue(picture_sync.inside(captures, "cam1/2026/x.jpg"))
             self.assertTrue(picture_sync.inside(captures, "cam1/new/x.jpg"))  # folders not created yet
             self.assertFalse(picture_sync.inside(captures, "cam1/evil/authorized_keys"))
+            # The camera folder itself may be a link made on the master (e.g. to another volume): checked against
+            # the camera folder, not the captures root, as the collector does
+            os.makedirs(os.path.join(root, "volume2", "cam2", "2026"))
+            os.symlink(os.path.join(root, "volume2", "cam2"), os.path.join(captures, "cam2"))
+            self.assertTrue(picture_sync.inside(os.path.join(captures, "cam2"), "2026/x.jpg"))
+            self.assertFalse(picture_sync.inside(captures, "cam2/2026/x.jpg"))
         finally:
             shutil.rmtree(root)
 
