@@ -54,7 +54,8 @@ def long_read_slot(needed):
     """Yields True while holding one of the LONG_READS_AT_ONCE slots (when `needed`), False when all are taken.
 
     The slots are locked files (flock): released when closed, or by the OS if the process dies. Without a
-    folder for them (not writable), reads are not limited rather than refused."""
+    folder or files for them that the web user can write (e.g. left by another user), reads are not limited
+    rather than refused."""
     if not needed:
         yield True
         return
@@ -66,7 +67,13 @@ def long_read_slot(needed):
         yield True
         return
     for slot in range(LONG_READS_AT_ONCE):
-        with open(os.path.join(folder, "%d.lock" % slot), "w") as lock_file:
+        try:
+            lock_file = open(os.path.join(folder, "%d.lock" % slot), "w")
+        except OSError as error:
+            log.warning("Long reads not limited: %s", error)
+            yield True
+            return
+        with lock_file:
             try:
                 fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -102,7 +109,8 @@ def measures(parameters):
         curs.execute("SET SESSION max_statement_time = %s", (MAX_STATEMENT_SECONDS,))
         curs.execute("SELECT name, sensor_label, unit, decimals, cumulative FROM sensors"
                      " WHERE priority > 10 AND (unit IS NULL OR unit <> 'picture') ORDER BY priority DESC")
-        sensors = [{"name": name.decode("ascii"), "label": label, "unit": unit or "",
+        # A label may be NULL (e.g. a remote's sensor before its label is filled): its name is shown instead
+        sensors = [{"name": name.decode("ascii"), "label": label or name.decode("ascii"), "unit": unit or "",
                     "decimals": 2 if decimals is None else int(decimals), "cumulative": bool(cumulative)}
                    for name, label, unit, decimals, cumulative in curs.fetchall()]
         sensor = next((s for s in sensors if s["name"] == wanted), None) if wanted else \

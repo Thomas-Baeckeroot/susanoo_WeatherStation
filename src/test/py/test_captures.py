@@ -93,6 +93,17 @@ class CapturesJsonTest(unittest.TestCase):
         self.assertEqual("11-28", data["picturesProperties"]["month_day"])
         self.assertIn("Unable to find any folder", data["picturesProperties"]["error_message"])
 
+    @unittest.skipIf(os.geteuid() == 0, "root lists any folder")
+    def test_captures_folder_that_cannot_be_listed(self):
+        # e.g. no Read ACL for the web user on the captures target: an answer, not headers without JSON
+        os.chmod("captures", 0o311)
+        try:
+            data = self.run_script("s=cam1&y=2026&m=11&d=28")
+        finally:
+            os.chmod("captures", 0o755)
+        self.assertEqual({}, data["pictures"])
+        self.assertIn("Unable to find any folder", data["picturesProperties"]["error_message"])
+
 
 if __name__ == "__main__":
     unittest.main()

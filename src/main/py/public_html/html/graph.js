@@ -64,7 +64,8 @@ function formatDateTime(epoch) {
 }
 
 function formatValue(value, sensor) {
-    const text = value.toFixed(sensor.decimals);
+    // decimals may be negative in the database (rounded to tens...): toFixed() only takes 0 to 100
+    const text = value.toFixed(Math.min(Math.max(sensor.decimals, 0), 20));
     return (/^-0(\.0+)?$/.test(text) ? text.substring(1) : text) + (sensor.unit ? " " + sensor.unit : "");
 }
 
@@ -86,8 +87,11 @@ function formatBucket(bucket, step) {
         return formatDate(start) + " " + formatTime(start);
     }
     if (step >= 86400) {
-        // Last day: that of the last second inside the bucket (bucket[0] + step is the start of the next one)
-        return step === 86400 ? formatDate(start) : formatDate(start) + " → " + formatDate(new Date((bucket[0] + step - 1) * 1000));
+        // Buckets of local days, from a local midnight (chart.fetch_buckets). Last day counted in calendar days:
+        // a day is 23 or 25 hours long when the clocks change
+        const last = new Date(start);
+        last.setDate(last.getDate() + Math.round(step / 86400) - 1);
+        return step === 86400 ? formatDate(start) : formatDate(start) + " → " + formatDate(last);
     }
     return formatDate(start) + " " + formatTime(start) + "–" + formatTime(new Date((bucket[0] + step) * 1000));
 }

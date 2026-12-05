@@ -6,6 +6,7 @@ and their rendering as SVG. Shared by graph.svg.py (images) and measures.json.py
 Kept compatible with Python 3.7 (system python3 of the Raspberry Pis) and free of third-party modules.
 """
 
+import datetime
 import logging
 import math
 import re
@@ -63,19 +64,27 @@ class QueryTimeout(Exception):
 def fetch_buckets(curs, sensor, start, end, step, deadline=None):
     """[(bucket start, average, min, max, count)] of the measures of `sensor` in [start, end), in time order.
 
-    Buckets are aligned on multiples of `step` since the epoch; empty buckets are absent. Grouping also
-    merges the duplicate rows that the remote sync may insert. See CHUNK_SECONDS and sampling().
+    Buckets shorter than a day are aligned on multiples of `step` since the epoch. Buckets of whole days are
+    local days, from their local midnight: see LOCAL DAYS below. Empty buckets are absent. Grouping also merges
+    the duplicate rows that the remote sync may insert. See CHUNK_SECONDS and sampling().
     `deadline` (a time.monotonic() value): raises QueryTimeout instead of starting a chunk after it. The
     session's max_statement_time only limits each query, and a period of years is hundreds of chunks."""
     sample = sampling(step)
-    sql = ("SELECT   epochtimestamp DIV %s AS bucket, AVG(measure), MIN(measure), MAX(measure), COUNT(measure)"
+    days = step // 86400 if step % 86400 == 0 else 0
+    # LOCAL DAYS: the local time of the web server, which runs on the database's host (the station's time
+    # zone), summer time included. A night's minimum at 00:30 then belongs to that day, not to the previous one
+    # as with UTC days (from 01:00 or 02:00 in France). The UTC offset is added before the division: integer
+    # arithmetic only (converting each measure with FROM_UNIXTIME() made a year 25 % slower), with one offset
+    # per query: the periods are split where the clocks change.
+    sql = ("SELECT   (epochtimestamp + %s) DIV %s AS bucket, AVG(measure), MIN(measure), MAX(measure),"
+           "         COUNT(measure)"
            " FROM    raw_measures"
            " WHERE   sensor = %s AND epochtimestamp >= %s AND epochtimestamp < %s"
            # '%%': pymysql formats the query with '%' (the parameters)
            + (" AND epochtimestamp %% " + str(sample) + " < 60" if sample else "") +
            " GROUP BY bucket"
            " ORDER BY bucket")
-    # Chunks are whole buckets: no bucket is split between two queries
+    # Chunks are whole buckets (UTC ones): only a local day may be split between two queries, merged below
     chunk = max(step, CHUNK_SECONDS // step * step)
     buckets = []
     chunk_start = start
@@ -83,11 +92,58 @@ def fetch_buckets(curs, sensor, start, end, step, deadline=None):
         if deadline is not None and time.monotonic() > deadline:
             raise QueryTimeout("%d s of %d s read before the deadline" % (chunk_start - start, end - start))
         chunk_end = min(chunk_start // step * step + chunk, end)
-        curs.execute(sql, (step, sensor, chunk_start, chunk_end))
-        buckets.extend((int(bucket) * step, float(average), float(low), float(high), int(count))
-                       for bucket, average, low, high, count in curs.fetchall() if count)
+        for part_start, part_end, offset in (utc_offset_ranges(chunk_start, chunk_end) if days
+                                             else [(chunk_start, chunk_end, 0)]):
+            curs.execute(sql, (offset, step, sensor, part_start, part_end))
+            for bucket, average, low, high, count in curs.fetchall():
+                if not count:
+                    continue
+                first = local_midnight(int(bucket) * days) if days else int(bucket) * step
+                row = (first, float(average), float(low), float(high), int(count))
+                if buckets and buckets[-1][0] == first:
+                    row = merge_buckets(buckets.pop(), row)
+                buckets.append(row)
         chunk_start = chunk_end
     return buckets
+
+
+def utc_offset_ranges(start, end):
+    """[(from, to, UTC offset in seconds)] covering [start, end), split where the local UTC offset changes."""
+    def offset_at(epoch):
+        return time.localtime(epoch).tm_gmtoff
+
+    ranges = []
+    range_start, offset = start, offset_at(start)
+    probe = start  # offset_at(probe) == offset
+    while probe < end - 1:
+        following = min(probe + 86400, end - 1)  # clocks change at most once a day
+        if offset_at(following) == offset:
+            probe = following
+            continue
+        low, high = probe, following  # first second of the new offset: in (low, high]
+        while high - low > 1:
+            middle = (low + high) // 2
+            if offset_at(middle) == offset:
+                low = middle
+            else:
+                high = middle
+        ranges.append((range_start, high, offset))
+        range_start, offset, probe = high, offset_at(high), high
+    ranges.append((range_start, end, offset))
+    return ranges
+
+
+def local_midnight(day):
+    """Epoch of the local midnight starting `day`, counted in days since 1970-01-01 (local dates)."""
+    date = datetime.date(1970, 1, 1) + datetime.timedelta(days=day)
+    return int(time.mktime(date.timetuple()))
+
+
+def merge_buckets(first, second):
+    """One bucket from two parts of it (e.g. a local day read by two queries)."""
+    count = first[4] + second[4]
+    return (first[0], (first[1] * first[4] + second[1] * second[4]) / count,
+            min(first[2], second[2]), max(first[3], second[3]), count)
 
 
 def graph_settings(curs, sensor):

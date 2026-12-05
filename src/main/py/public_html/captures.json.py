@@ -80,6 +80,15 @@ def list_folders(path):
             if folder[:1] not in (".", "@") and os.path.isdir(os.path.join(path, folder))]
 
 
+def is_camera_folder(name):
+    """True when `name` is one of the camera folders of captures/ (False too when captures/ cannot be listed)."""
+    try:
+        return name in list_folders("captures")
+    except OSError as error:
+        log.error("Cannot list the camera folders: %s", error)
+        return False
+
+
 def get_first_folder(path, reverse_order=True):
     try:
         # Get a list of all directories in the specified path
@@ -137,7 +146,7 @@ def get_json_from_folder(sensor, year, month, day):
     if sensor:
         # Only the name of a camera folder, never a path: 's=../..' would list the pictures of any folder the
         # web server can read
-        if os.path.isdir("captures") and sensor in list_folders("captures"):
+        if is_camera_folder(sensor):
             sensor_folder = sensor
         else:
             sensor_folder = get_first_folder("captures", reverse_order=False)

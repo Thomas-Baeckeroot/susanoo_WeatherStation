@@ -5,6 +5,7 @@ Run from the repository root with any python3 >= 3.7:
     python3 -m unittest discover -s src/test/py -p test_chart.py -v
 """
 import contextlib
+import datetime
 import fcntl
 import importlib.util
 import io
@@ -30,6 +31,22 @@ def parse_svg(text):
     root = ElementTree.fromstring(text)
     assert root.tag == SVG + "svg", root.tag
     return root
+
+
+@contextlib.contextmanager
+def timezone(name):
+    """Local time of this process set to the time zone `name` (e.g. 'Europe/Paris') inside the block."""
+    saved = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    time.tzset()
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = saved
+        time.tzset()
 
 
 def buckets_every(step, start, count, value=lambda i: float(i)):
@@ -165,7 +182,7 @@ class FetchBucketsTest(unittest.TestCase):
 
         result = chart.fetch_buckets(Cursor(), "temp_ext", 900000, 986400, 900)
         sql, params = executed[0]
-        self.assertEqual((900, "temp_ext", 900000, 986400), params)  # parameterised: no SQL injection
+        self.assertEqual((0, 900, "temp_ext", 900000, 986400), params)  # parameterised: no SQL injection
         self.assertNotIn("temp_ext", sql)
         self.assertEqual([(900000, 10.5, 10.0, 11.0, 3)], result)  # empty buckets dropped
 
@@ -181,19 +198,71 @@ class FetchBucketsTest(unittest.TestCase):
                 return []
 
         start, end = 1700000000, 1700000000 + 365 * DAY
-        chart.fetch_buckets(Cursor(), "temp_ext", start, end, DAY)
+        with timezone("UTC"):  # chunks only: the clock changes split them further (test_local_days_in_paris)
+            chart.fetch_buckets(Cursor(), "temp_ext", start, end, DAY)
         self.assertEqual(13, len(executed))
-        bounds = [params[2:] for _, params in executed]
+        bounds = [params[-2:] for _, params in executed]
         self.assertEqual(start, bounds[0][0])
         self.assertEqual(end, bounds[-1][1])
         for (_, previous_end), (next_start, _) in zip(bounds, bounds[1:]):
             self.assertEqual(previous_end, next_start)  # contiguous
             self.assertEqual(0, next_start % DAY)  # on bucket boundaries
         self.assertIn("% 600 < 60", executed[0][0] % tuple(repr(p) for p in executed[0][1]))
+        self.assertEqual((0, DAY), executed[0][1][:2])  # local days: plus the UTC offset (0 here)
         executed.clear()
         chart.fetch_buckets(Cursor(), "temp_ext", start, start + DAY, 120)
         self.assertEqual(1, len(executed))
         self.assertNotIn("600", executed[0][0])  # short periods: every measure
+        self.assertEqual((0, 120), executed[0][1][:2])
+
+    def test_local_days_in_paris(self):
+        # A cursor computing the SQL grouping, over a measure every 10 min for a year: the buckets of whole days
+        # are the local days, those of 23 and 25 hours included, whatever the chunks and the clock changes
+        first = 1735000000 // 600 * 600  # on the sampled minutes (sampling(): one measure per 10 min)
+        measures = [(epoch, float(epoch // 600 % 97)) for epoch in range(first, first + 366 * DAY, 600)]
+
+        class Cursor:
+            def execute(self, sql, params):
+                sql % tuple(repr(param) for param in params)
+                offset, step, _, low, high = params
+                groups = {}
+                for epoch, value in measures:
+                    if low <= epoch < high and epoch % 600 < 60:
+                        groups.setdefault((epoch + offset) // step, []).append(value)
+                self.rows = [(key, sum(v) / len(v), min(v), max(v), len(v)) for key, v in sorted(groups.items())]
+
+            def fetchall(self):
+                return self.rows
+
+        with timezone("Europe/Paris"):
+            start, end = first + 3 * 3600, first + 365 * DAY
+            for days in (1, 2, 3):
+                expected = {}
+                for epoch, value in measures:
+                    if start <= epoch < end:
+                        local = time.localtime(epoch)
+                        key = (datetime.date(*local[:3]) - datetime.date(1970, 1, 1)).days // days
+                        expected.setdefault(key, []).append(value)
+                buckets = chart.fetch_buckets(Cursor(), "temp_ext", start, end, days * DAY)
+                self.assertEqual(len(expected), len(buckets), days)
+                for (key, values), bucket in zip(sorted(expected.items()), buckets):
+                    self.assertEqual(chart.local_midnight(key * days), bucket[0])
+                    self.assertEqual(time.localtime(bucket[0])[3:6], (0, 0, 0))  # a local midnight
+                    self.assertEqual((min(values), max(values), len(values)), bucket[2:])
+                    self.assertAlmostEqual(sum(values) / len(values), bucket[1])
+                hours = sorted({round((b2[0] - b1[0]) / 3600.0) for b1, b2 in zip(buckets, buckets[1:])})
+                self.assertEqual([24 * days - 1, 24 * days, 24 * days + 1], hours)  # clock changes
+
+    def test_utc_offset_ranges(self):
+        with timezone("Europe/Paris"):
+            spring = int(time.mktime((2026, 3, 29, 3, 0, 0, 0, 0, 1)))  # 02:00 CET -> 03:00 CEST
+            autumn = int(time.mktime((2026, 10, 25, 2, 0, 0, 0, 0, 0)))  # 03:00 CEST -> 02:00 CET
+            start, end = spring - 40 * DAY, autumn + 40 * DAY
+            self.assertEqual([(start, spring, 3600), (spring, autumn, 7200), (autumn, end, 3600)],
+                             chart.utc_offset_ranges(start, end))
+            self.assertEqual([(spring, spring + DAY, 7200)], chart.utc_offset_ranges(spring, spring + DAY))
+        with timezone("UTC"):
+            self.assertEqual([(start, end, 0)], chart.utc_offset_ranges(start, end))
 
     def test_deadline_stops_a_long_period(self):
         # max_statement_time limits each chunk only: 20 years would be 244 queries of up to 30 s each
@@ -210,7 +279,8 @@ class FetchBucketsTest(unittest.TestCase):
         with self.assertRaises(chart.QueryTimeout):
             chart.fetch_buckets(Cursor(), "temp_ext", start, start + 20 * 365 * DAY, DAY, deadline=time.monotonic() - 1)
         self.assertEqual([], executed)
-        chart.fetch_buckets(Cursor(), "temp_ext", start, start + 365 * DAY, DAY, deadline=time.monotonic() + 60)
+        with timezone("UTC"):
+            chart.fetch_buckets(Cursor(), "temp_ext", start, start + 365 * DAY, DAY, deadline=time.monotonic() + 60)
         self.assertEqual(13, len(executed))
 
 
@@ -313,8 +383,8 @@ class FakeCursor:
         elif sql.startswith("SELECT epochtimestamp, measure"):
             self.rows = [(1764000000, 12.345678)]
         elif "DIV" in sql:
-            step, _, start, end = params
-            self.rows = [(epoch // step, 12.345678, 11.0, 13.0, 15) for epoch in range(start, end, step)]
+            offset, step, _, start, end = params
+            self.rows = [((epoch + offset) // step, 12.345678, 11.0, 13.0, 15) for epoch in range(start, end, step)]
         else:
             raise AssertionError("unexpected SQL: " + sql)
 
@@ -459,6 +529,28 @@ class CgiScriptsTest(unittest.TestCase):
                 lock_file.close()
         data = json.loads(self.run_script("measures.json", "sensor=temp_ext&span=31536000")[1])
         self.assertNotIn("error", data)
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes any file")
+    def test_long_reads_not_refused_without_writable_slots(self):
+        # Lock files left by another user (or read-only): long reads are served, not limited
+        folder = os.path.join(self.home, ".cache", "measures-json-slots")
+        os.makedirs(folder)
+        for slot in range(2):
+            open(os.path.join(folder, "%d.lock" % slot), "w").close()
+            os.chmod(os.path.join(folder, "%d.lock" % slot), 0o444)
+        data = json.loads(self.run_script("measures.json", "sensor=temp_ext&span=31536000")[1])
+        self.assertNotIn("error", data)
+        self.assertTrue(any("DIV" in sql for sql, _ in self.queries))
+
+    def test_sensor_without_label_shows_its_name(self):
+        saved = FakeCursor.SENSORS
+        try:
+            FakeCursor.SENSORS = [(b"temp_ext", None, "°C", 1, 0)]
+            data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
+        finally:
+            FakeCursor.SENSORS = saved
+        self.assertEqual("temp_ext", data["sensor"]["label"])
+        self.assertEqual("temp_ext", data["sensors"][0]["label"])
 
     def test_timeout_recognised_by_its_error_code(self):
         class DatabaseError(Exception):
