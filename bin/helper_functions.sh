@@ -49,17 +49,47 @@ ask_confirmation() {
     [ "${user_input}" = "y" ] || [ "${user_input}" = "yes" ]
 }
 
-# Create symbolic link ${link_file} pointing to ${target_file}
+# Create (or replace) symbolic link ${link_file} pointing to ${target_file}.
+# As the current user, without sudo: the web root belongs to the data-collector user (see create_server_pages.sh).
 create_link() {
   local target_file="$1"  # file targeted by link
-  local link_file  # link to be created
-  link_file="$2"  # not using $(realpath "$2")
+  local link_file="$2"  # link to be created, not using $(realpath "$2")
 
-  # sudo runuser --login --command "ln -f -s ${HOME}/meteo/src/main/py/public_html/index.html.py ${HOME}/../${WEB_USER}/index.html"
-  # Used to be the upper. Why complicated?
-  # no command "runuser" on Synology NAS,
-  sudo ln --force --symbolic --verbose "${target_file}" "${link_file}"
-  sudo chmod 755 "${link_file}"
+  # -n: replaces an existing link to a folder (captures) instead of creating a link inside that folder
+  ln -sfnv "${target_file}" "${link_file}"
+  # The server runs the CGI scripts, committed executable: make sure a checkout without file modes did not drop
+  # it. Not 'chmod <link>', which changes the target anyway (links have no rights of their own). Only when
+  # needed: on a Synology NAS, chmod may replace the ACL of the file (e.g. the Read permission of the web user).
+  case "${target_file}" in
+    *.py) [ -n "$(find "${target_file}" -perm -0555 2> /dev/null)" ] || chmod a+rx "${target_file}" ;;
+  esac
+}
+
+# Random password for a MariaDB account, on stdout. Hexadecimal: nothing to escape in SQL, and no '%' (read as
+# interpolation by Python's configparser). The fixed 'Aa1-' prefix satisfies password strength rules (on a Synology
+# NAS, MariaDB enforces the DSM ones: mixed case, special character...); the 192 random bits are in the rest.
+random_db_password() {
+  local hex
+  hex=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+  [ "${#hex}" -eq 48 ] || return 1
+  printf -- "Aa1-%s" "${hex}"
+}
+
+# SQL creating MariaDB account $1 (e.g. `web`@`localhost`) if needed and setting its password to $2. When a
+# statement fails, the MariaDB client prints it (on the terminal, in logs): the password is only in a variable,
+# set by a statement that cannot fail, and the statements that can fail only show '@password'.
+# Printed by the shell's printf (a builtin): to pipe into the client, the password is in no command line.
+# The password may have been chosen by a user (install.sh keeps the one of the config): written as an SQL string,
+# '\' and ' escaped, so that the variable gets exactly that password. Escaped by sed reading it on its input, not
+# as an argument (visible with 'ps').
+sql_set_account_password() {
+  local literal
+  literal=$(printf -- "%s" "$2" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
+  printf -- "%s\n" \
+    "SET @password = '${literal}';" \
+    "EXECUTE IMMEDIATE CONCAT('CREATE USER IF NOT EXISTS $1 IDENTIFIED BY ', QUOTE(@password));" \
+    "EXECUTE IMMEDIATE CONCAT('ALTER USER $1 IDENTIFIED BY ', QUOTE(@password));" \
+    "SET @password = NULL;"
 }
 
 UNKNOWN_LOCATION_ERROR="Unknown location for init scripts"
