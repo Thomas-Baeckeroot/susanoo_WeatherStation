@@ -3,8 +3,10 @@
 
 import cgi
 import db_module
+from html import escape as escape_html  # not "import html": this script builds its page in a variable "html"
 import locale
 import logging
+import os
 import re
 import sys
 import time
@@ -22,6 +24,9 @@ log = logging.getLogger("index.html.py")
 
 METEO_FOLDER = "/home/pi/meteo/"
 CAPTURES_FOLDER = METEO_FOLDER + "captures/"
+# The graph page needs its links in the web root (bin/create_server_pages.sh, re-run after a 'git pull' that adds
+# pages): until then, thumbnails link to the large SVG graph. Paths relative to the server's working directory
+GRAPH_PAGE_AVAILABLE = os.path.exists("html/graph.html") and os.path.exists("measures.json")
 
 log.info("Start generating index.html")
 
@@ -95,16 +100,23 @@ try:
         (sensor_name, priority, sensor_label, unit, filepath_data) = sensor
         sensor_name = sensor_name.decode('ascii')
 
-        if unit == "picture":  # Below 10, sensors are not displayed in top list (ie: pictures from camera)
+        if unit == "picture" and not filepath_data:
+            # No picture recorded yet (e.g. a new camera, or a remote one before its first copy)
+            camera_row = camera_row + "<td>" + escape_html(sensor_label or sensor_name) + "<br/>Pas encore de photo</td>"
+        elif unit == "picture":  # Below 10, sensors are not displayed in top list (ie: pictures from camera)
             # Camera folder = first path component; sensor names are VARBINARY(8) and may be truncated
             camera = filepath_data.split("/")[0]
             result = urllib.parse.urlencode({"s": camera}, quote_via=urllib.parse.quote_plus)
+            # The labels and paths may come from a remote station's database: escaped, and a name without date
+            # must not break the whole page
+            taken = re.search(r"(\d{4}-\d{2}-\d{2}.\d{2}-\d{2})", filepath_data)
             camera_row = \
                 camera_row + \
                 "<td><a href=\"/html/capture.html?" + result + \
-                "\"><img class=\"loading\" fetchpriority=\"high\" src=\"captures/" + filepath_data + \
+                "\"><img class=\"loading\" fetchpriority=\"high\" src=\"captures/" + \
+                escape_html(urllib.parse.quote(filepath_data)) + \
                 "\" width=\"360em\" height=\"270em\" style=\"background-color: lightgray\" /></a><br/>" + \
-                sensor_label + "<br/>" + re.findall(r"(\d{4}-\d{2}-\d{2}.\d{2}-\d{2})", filepath_data)[0] + "</td>"
+                escape_html(sensor_label or "") + "<br/>" + (taken.group(1) if taken else "") + "</td>"
 
         elif priority > 10:
             if priority > 70:
@@ -118,7 +130,8 @@ try:
                 style_value = ""
 
             sensor_list = sensor_list + "<tr style=\"border: .069em solid lightgray;" + style_row + "\">"
-            sensor_list = sensor_list + "\n\t<td style=\"padding-left: 1em;padding-right: 1em;\">" + sensor_label
+            sensor_list = sensor_list + "\n\t<td style=\"padding-left: 1em;padding-right: 1em;\">" + \
+                escape_html(sensor_label or "")
             if sensor_name in last_values:
                 (epochdate, value) = last_values[sensor_name]
                 if oldest_date < epochdate:
@@ -128,12 +141,12 @@ try:
                 sensor_list =\
                     sensor_list + \
                     "</td>\n\t<td style=\"text-align: center;" + \
-                    style_value + "\">" + str(value) + " " + unit + "</td>\n" + \
+                    style_value + "\">" + str(value) + " " + escape_html(unit or "") + "</td>\n" + \
                     "\t<td style=\"text-align: center;font-size: x-small;\">" + \
                     date_str + \
                     "</td>\n\t<td style=\"text-align: center;\">" + \
-                    "<a href=\"graph.svg?sensor=" + sensor_name + "&maxepoch=" + str(oldest_date) + \
-                    "&width=980\">" + \
+                    ("<a href=\"html/graph.html?sensor=" + sensor_name + "\">" if GRAPH_PAGE_AVAILABLE else
+                     "<a href=\"graph.svg?sensor=" + sensor_name + "&maxepoch=" + str(oldest_date) + "&width=980\">") + \
                     "<img class=\"loading\" data-src=\"graph.svg?sensor=" + sensor_name + "&maxepoch=" + str(oldest_date) + \
                     "&width=100\" style=\"width:6.25em;height:2.5em; background-color: whitesmoke\" />" + \
                     "</a><td></tr>\n"
