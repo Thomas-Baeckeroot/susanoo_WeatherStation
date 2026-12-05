@@ -29,6 +29,7 @@ SENSORS = [
     (b"cam1", 5, "Caméra & jardin", "picture", "cam1/2025/11-28/cam1_2025-11-28Z11-30-00.jpg"),
     # Values copied from a remote station: may hold anything
     (b"cam2", 5, "<script>alert(1)</script>", "picture", 'cam2/x" onerror="alert(1).jpg'),
+    (b"cam3", 5, "Nouvelle caméra", "picture", None),  # no captures row yet (LEFT JOIN)
 ]
 
 
@@ -91,6 +92,7 @@ class IndexTest(unittest.TestCase):
         self.assertIn("2025-11-28Z11-30", page)  # date of the picture
         self.assertIn('href="html/graph.html?sensor=temp_ext"', page)
         self.assertIn("graph.svg?sensor=temp_ext", page)
+        self.assertIn("Nouvelle caméra<br/>Pas encore de photo", page)
 
     def test_values_from_the_database_are_escaped(self):
         page = self.page()

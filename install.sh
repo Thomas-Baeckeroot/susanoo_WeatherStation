@@ -215,7 +215,13 @@ if ask_confirmation "Should we create database?" "yes"; then
     printf -- "Database '%s' already initialised: only its pending migrations are applied\n" "${DB_NAME}"
   fi
   "${SCRIPT_DIR}/bin/db_migrate.sh"
-  MYSQL="sudo mariadb -u root" PY_VENV="${PY_VENV}" "${SCRIPT_DIR}/bin/create_web_db_account.sh" "${INSTALL_USER}" "${WEB_USER}"
+  if [ "${INSTALL_USER}" = "${WEB_USER}" ]; then
+    # create_web_db_account.sh would replace the collector's own config with the web server's read-only one
+    printf -- "WARNING: the web server runs as the collector user '%s': it uses the collector's config and its\n" "${WEB_USER}"
+    printf -- "read-write database account. A web user of its own (default 'web') only gets a read-only one.\n"
+  else
+    MYSQL="sudo mariadb -u root" PY_VENV="${PY_VENV}" "${SCRIPT_DIR}/bin/create_web_db_account.sh" "${INSTALL_USER}" "${WEB_USER}"
+  fi
 
   printf -- "\n"
   printf -- "In order to use 'remote:' sensors (multiple weather stations/servers),\n"
@@ -282,8 +288,14 @@ If user can be specified in your OS (other than Raspbian):
 As admin, add below lines at the end of /etc/rc.local, before last '\''exit 0'\'':
 $ sudo vi /etc/rc.local
 [...]
-# Watchdog (only used for optional visible LED and possibility of shutting down the Raspberry Pi with button):
-nohup -- ${PY_VENV}/bin/python3 -u ${HOME}/meteo/src/main/py/watchdog_gpio.py >> /var/log/watchdog_gpio.log 2>&1 &
+# Watchdog (only used for optional visible LED and possibility of shutting down the Raspberry Pi with button).
+# It runs as root (shutdown): from root-owned copies and the system python (python3-rpi.gpio), never from
+# this repository nor the venv, which the collector user can change. Copied once, and after each update of
+# watchdog_gpio.py or utils.py:
+#   sudo install -d -o root -g root -m 755 /usr/local/lib/susanoo
+#   sudo install -o root -g root -m 644 ${HOME}/meteo/src/main/py/watchdog_gpio.py ${HOME}/meteo/src/main/py/utils.py /usr/local/lib/susanoo/
+# (its config, [GPIO] section, is then root's: /root/.config/susanoo_WeatherStation.conf)
+nohup -- /usr/bin/python3 -E -s -u /usr/local/lib/susanoo/watchdog_gpio.py >> /var/log/watchdog_gpio.log 2>&1 &
 
 # Camera trap:
 sudo su - ${INSTALL_USER} --command \"nohup -- ${PY_VENV}/bin/python3 ${HOME}/meteo/src/main/py/video_capture_on_motion.py >> ${HOME}/meteo/video.log 2>&1\" &

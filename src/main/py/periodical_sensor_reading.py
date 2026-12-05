@@ -190,8 +190,9 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
         log.error("\tRefused picture paths ('{0}', '{1}') of '{2}' on '{3}'".format(
             filepath_last_src, filepath_data_src, sensor_name, remote_server_src))
         return
-    log.debug("\t(..._last_src  , ..._data_src  ) = (\t'" + filepath_last_src + "',\t'" + filepath_data_src + "')")
-    log.debug("\t(..._last_local, ..._data_local) = (\t'" + filepath_last_local + "',\t'" + filepath_data_local + "')")
+    # The local paths are None for a camera without any picture here yet (no captures row): no '+'
+    log.debug("\t(..._last_src  , ..._data_src  ) = (\t%r,\t%r)", filepath_last_src, filepath_data_src)
+    log.debug("\t(..._last_local, ..._data_local) = (\t%r,\t%r)", filepath_last_local, filepath_data_local)
 
     if filepath_last_src == filepath_last_local:
         log.info(f"\t=> No new picture detected for '{sensor_name}'. rsync not required.")
@@ -210,9 +211,16 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
     def update_local_captures():
         log.info("\tUpdating local db with values from remote...")
         curs_dest = conn_local_dest.cursor()
-        # Parameters: the paths come from the remote's DB
-        curs_dest.execute("UPDATE captures SET filepath_last = %s, filepath_data = %s WHERE sensor_name = %s",
-                          (filepath_last_src, filepath_data_src, sensor_name))
+        # Parameters: the paths come from the remote's DB. A camera new here has no row yet: inserted, else its
+        # pictures would be copied at every run but never shown. Checked with a SELECT: the count of rows of
+        # an UPDATE leaves out the rows it matched without changing them
+        curs_dest.execute("SELECT COUNT(*) FROM captures WHERE sensor_name = %s", (sensor_name,))
+        if curs_dest.fetchone()[0]:
+            curs_dest.execute("UPDATE captures SET filepath_last = %s, filepath_data = %s WHERE sensor_name = %s",
+                              (filepath_last_src, filepath_data_src, sensor_name))
+        else:
+            curs_dest.execute("INSERT INTO captures (sensor_name, filepath_last, filepath_data) VALUES (%s, %s, %s)",
+                              (sensor_name, filepath_last_src, filepath_data_src))
         conn_local_dest.commit()
         log.info("\tLocal db updated with ('" + filepath_last_src + "', '" + filepath_data_src + "').")
 

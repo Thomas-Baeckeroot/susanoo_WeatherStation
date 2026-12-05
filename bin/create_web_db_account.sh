@@ -73,6 +73,17 @@ valid_name() {
 
 COLLECTOR_CONFIG="${SUSANOO_CONFIG:-$(home_of "${COLLECTOR_USER}")/.config/susanoo_WeatherStation.conf}"
 WEB_CONFIG="${WEB_CONFIG:-$(home_of "${WEB_USER}")/.config/susanoo_WeatherStation.conf}"
+# One user for both (or one config file): the web-only config would replace the collector's one, and its account
+# would lose its write rights. The collection would stop.
+if [ "${COLLECTOR_USER}" = "${WEB_USER}" ]; then
+    echo "The collector and the web server are the same user '${WEB_USER}': nothing changed. A read-only" \
+         "account needs a web user of its own (see the security model in CLAUDE.md)." >&2
+    exit 1
+fi
+if [ "${COLLECTOR_CONFIG}" = "${WEB_CONFIG}" ]; then
+    echo "The collector and the web server have the same config ${WEB_CONFIG}: nothing changed." >&2
+    exit 1
+fi
 
 DB_NAME=$(ini_setting "${COLLECTOR_USER}" "${COLLECTOR_CONFIG}" database name)
 DB_NAME="${DB_NAME:-weather_station}"

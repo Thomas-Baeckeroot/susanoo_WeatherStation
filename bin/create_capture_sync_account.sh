@@ -31,6 +31,9 @@ SYNC_USER="${SYNC_USER:-meteo-sync}"
 CAPTURES="${CAPTURES:-$(dirname "${SCRIPT_DIR}")/captures}"
 FROM="${FROM:-}"
 
+# Comment (GECOS field) of the accounts made by this script: the only existing accounts it changes
+MARK="susanoo pictures copy (bin/create_capture_sync_account.sh)"
+
 fail() { printf -- "%s\n" "$1" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || fail "Run this script as root: sudo $0 MASTER_PUBLIC_KEY_FILE"
@@ -62,14 +65,14 @@ if [ -z "${RRSYNC}" ]; then
 fi
 
 if id "${SYNC_USER}" > /dev/null 2>&1; then
-    # Only an account made by this script, whose home belongs to root: never take over the home folder and the
-    # keys of another account (e.g. SYNC_USER=pi or web by mistake)
-    [ "$(stat -c %U "$(getent passwd "${SYNC_USER}" | cut -d: -f6)")" = "root" ] \
-        || fail "Account '${SYNC_USER}' exists and was not made by this script (its home is not root's): choose another SYNC_USER"
+    # Only an account made by this script (its mark): never take over the home folder and the keys of another
+    # account, e.g. SYNC_USER=pi, web or root by mistake. Their home may belong to root too (root, daemon, bin...)
+    [ "$(id -u "${SYNC_USER}")" -ne 0 ] && [ "$(getent passwd "${SYNC_USER}" | cut -d: -f5)" = "${MARK}" ] \
+        || fail "Account '${SYNC_USER}' exists and was not made by this script: choose another SYNC_USER"
     printf -- "Account '%s' already exists: its key is replaced\n" "${SYNC_USER}"
 else
     # Locked password: logins with the key only
-    useradd --create-home --shell /bin/sh "${SYNC_USER}"
+    useradd --create-home --shell /bin/sh --comment "${MARK}" "${SYNC_USER}"
     printf -- "Account '%s' created\n" "${SYNC_USER}"
 fi
 for group in sudo adm administrators; do

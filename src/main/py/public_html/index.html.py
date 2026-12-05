@@ -100,7 +100,10 @@ try:
         (sensor_name, priority, sensor_label, unit, filepath_data) = sensor
         sensor_name = sensor_name.decode('ascii')
 
-        if unit == "picture":  # Below 10, sensors are not displayed in top list (ie: pictures from camera)
+        if unit == "picture" and not filepath_data:
+            # No picture recorded yet (e.g. a new camera, or a remote one before its first copy)
+            camera_row = camera_row + "<td>" + escape_html(sensor_label or sensor_name) + "<br/>Pas encore de photo</td>"
+        elif unit == "picture":  # Below 10, sensors are not displayed in top list (ie: pictures from camera)
             # Camera folder = first path component; sensor names are VARBINARY(8) and may be truncated
             camera = filepath_data.split("/")[0]
             result = urllib.parse.urlencode({"s": camera}, quote_via=urllib.parse.quote_plus)
