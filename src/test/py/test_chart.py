@@ -33,14 +33,22 @@ def parse_svg(text):
     return root
 
 
+# Central European Time, as the stations: CET / CEST
+PARIS_LIKE = ("CET", "CEST")
+
+
 @contextlib.contextmanager
 def timezone(name):
-    """Local time of this process set to the time zone `name` (e.g. 'Europe/Paris') inside the block."""
+    """Local time of this process set to the time zone `name` (e.g. 'Europe/Paris') inside the block: yields True,
+    or False where time.tzset() is missing (Synology's Python), the local time then being unchanged."""
+    if not hasattr(time, "tzset"):
+        yield False
+        return
     saved = os.environ.get("TZ")
     os.environ["TZ"] = name
     time.tzset()
     try:
-        yield
+        yield True
     finally:
         if saved is None:
             os.environ.pop("TZ", None)
@@ -198,17 +206,18 @@ class FetchBucketsTest(unittest.TestCase):
                 return []
 
         start, end = 1700000000, 1700000000 + 365 * DAY
-        with timezone("UTC"):  # chunks only: the clock changes split them further (test_local_days_in_paris)
-            chart.fetch_buckets(Cursor(), "temp_ext", start, end, DAY)
-        self.assertEqual(13, len(executed))
+        chart.fetch_buckets(Cursor(), "temp_ext", start, end, DAY)
         bounds = [params[-2:] for _, params in executed]
         self.assertEqual(start, bounds[0][0])
         self.assertEqual(end, bounds[-1][1])
         for (_, previous_end), (next_start, _) in zip(bounds, bounds[1:]):
             self.assertEqual(previous_end, next_start)  # contiguous
-            self.assertEqual(0, next_start % DAY)  # on bucket boundaries
+            # On bucket boundaries (13 chunks), or, for local days, where the clocks change (any time zone here)
+            if next_start % DAY:
+                self.assertNotEqual(time.localtime(next_start - 1).tm_gmtoff, time.localtime(next_start).tm_gmtoff)
+        self.assertEqual(13, len([b for b in bounds[1:] if b[0] % DAY == 0]) + 1)
         self.assertIn("% 600 < 60", executed[0][0] % tuple(repr(p) for p in executed[0][1]))
-        self.assertEqual((0, DAY), executed[0][1][:2])  # local days: plus the UTC offset (0 here)
+        self.assertEqual((time.localtime(start).tm_gmtoff, DAY), executed[0][1][:2])  # local days: + UTC offset
         executed.clear()
         chart.fetch_buckets(Cursor(), "temp_ext", start, start + DAY, 120)
         self.assertEqual(1, len(executed))
@@ -234,7 +243,9 @@ class FetchBucketsTest(unittest.TestCase):
             def fetchall(self):
                 return self.rows
 
-        with timezone("Europe/Paris"):
+        with timezone("Europe/Paris") as switched:
+            if not switched and time.tzname != PARIS_LIKE:
+                self.skipTest("needs time.tzset() or a CET / CEST local time")
             start, end = first + 3 * 3600, first + 365 * DAY
             for days in (1, 2, 3):
                 expected = {}
@@ -254,15 +265,18 @@ class FetchBucketsTest(unittest.TestCase):
                 self.assertEqual([24 * days - 1, 24 * days, 24 * days + 1], hours)  # clock changes
 
     def test_utc_offset_ranges(self):
-        with timezone("Europe/Paris"):
+        with timezone("Europe/Paris") as switched:
+            if not switched and time.tzname != PARIS_LIKE:
+                self.skipTest("needs time.tzset() or a CET / CEST local time")
             spring = int(time.mktime((2026, 3, 29, 3, 0, 0, 0, 0, 1)))  # 02:00 CET -> 03:00 CEST
             autumn = int(time.mktime((2026, 10, 25, 2, 0, 0, 0, 0, 0)))  # 03:00 CEST -> 02:00 CET
             start, end = spring - 40 * DAY, autumn + 40 * DAY
             self.assertEqual([(start, spring, 3600), (spring, autumn, 7200), (autumn, end, 3600)],
                              chart.utc_offset_ranges(start, end))
             self.assertEqual([(spring, spring + DAY, 7200)], chart.utc_offset_ranges(spring, spring + DAY))
-        with timezone("UTC"):
-            self.assertEqual([(start, end, 0)], chart.utc_offset_ranges(start, end))
+        with timezone("UTC") as switched:
+            if switched:
+                self.assertEqual([(start, end, 0)], chart.utc_offset_ranges(start, end))
 
     def test_deadline_stops_a_long_period(self):
         # max_statement_time limits each chunk only: 20 years would be 244 queries of up to 30 s each
@@ -279,9 +293,8 @@ class FetchBucketsTest(unittest.TestCase):
         with self.assertRaises(chart.QueryTimeout):
             chart.fetch_buckets(Cursor(), "temp_ext", start, start + 20 * 365 * DAY, DAY, deadline=time.monotonic() - 1)
         self.assertEqual([], executed)
-        with timezone("UTC"):
-            chart.fetch_buckets(Cursor(), "temp_ext", start, start + 365 * DAY, DAY, deadline=time.monotonic() + 60)
-        self.assertEqual(13, len(executed))
+        chart.fetch_buckets(Cursor(), "temp_ext", start, start + 365 * DAY, DAY, deadline=time.monotonic() + 60)
+        self.assertIn(len(executed), (13, 14, 15))  # 13 chunks, split where the clocks change
 
 
 class SvgTest(unittest.TestCase):
