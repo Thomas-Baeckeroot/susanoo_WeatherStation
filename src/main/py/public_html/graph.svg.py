@@ -57,13 +57,16 @@ def main():
             curs.execute("SELECT sensor_label, unit FROM sensors WHERE name = %s", (sensor,))
             row = curs.fetchone()
             buckets = chart.fetch_buckets(curs, sensor, start, end, step) if row else []
+            min_range, bands = chart.graph_settings(curs, sensor) if row else (None, [])
         finally:
             conn.close()
         label, unit = (row[0], row[1]) if row else (sensor, "")
         if tiny:
-            svg = chart.sparkline_svg(buckets, start, end, step, width, height, title=label)
+            svg = chart.sparkline_svg(buckets, start, end, step, width, height, title=label,
+                                      min_range=min_range, bands=bands)
         else:
-            svg = chart.chart_svg(buckets, start, end, step, width, height, unit=unit, title=label)
+            svg = chart.chart_svg(buckets, start, end, step, width, height, unit=unit, title=label,
+                                  min_range=min_range, bands=bands)
     except Exception:
         log.exception("Graph of sensor %r failed", sensor)
         svg = chart.no_data_svg(width, height, title="Erreur")

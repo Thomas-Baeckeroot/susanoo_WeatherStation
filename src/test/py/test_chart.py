@@ -97,6 +97,60 @@ class NiceTicksTest(unittest.TestCase):
         self.assertEqual("0.0", chart.format_number(-0.01, 0.5))
 
 
+class GraphSettingsTest(unittest.TestCase):
+    BANDS = [(None, -10.0, "#b9cbf0"), (0.0, 10.0, "#ddf2d6"), (20.0, 30.0, "#fcf4c2"), (40.0, None, "#f9cbc7")]
+
+    def cursor(self, rows=None, error=None):
+        class Cursor:
+            def execute(self, sql, params):
+                sql % tuple(repr(param) for param in params)  # pymysql-style formatting must work
+                if error:
+                    raise error
+
+            def fetchall(self):
+                return list(rows)
+        return Cursor()
+
+    def test_min_range_and_bands_from_the_lowest(self):
+        rows = [(10, lower, upper, colour) for lower, upper, colour in self.BANDS]
+        self.assertEqual((10.0, self.BANDS), chart.graph_settings(self.cursor(rows), "temp_ext"))
+
+    def test_sensor_without_settings(self):
+        # LEFT JOIN: one row of NULLs for a sensor without colour scale; no row for an unknown sensor
+        self.assertEqual((20.0, []), chart.graph_settings(self.cursor([(20, None, None, None)]), "pressure"))
+        self.assertEqual((None, []), chart.graph_settings(self.cursor([(None, None, None, None)]), "lum_ext"))
+        self.assertEqual((None, []), chart.graph_settings(self.cursor([]), "nope"))
+        self.assertEqual((None, []), chart.graph_settings(self.cursor([(0, None, None, None)]), "x"))
+        self.assertEqual((None, []), chart.graph_settings(self.cursor([(-5, None, None, None)]), "x"))
+
+    def test_invalid_bands_ignored(self):
+        # The colour is written into the SVG and the page: only CSS colour syntax
+        rows = [(None, None, 0, 'red" onload="alert(1)'), (None, 0, 10, "url(javascript:x)"), (None, 30, 20, "red"),
+                (None, 10, 20, "rgba(255, 0, 0, 0.2)"), (None, 20, None, "LightYellow"), (None, None, None, "#abc")]
+        self.assertEqual((None, [(10.0, 20.0, "rgba(255, 0, 0, 0.2)"), (20.0, None, "LightYellow"),
+                                 (None, None, "#abc")]),
+                         chart.graph_settings(self.cursor(rows), "x"))
+
+    def test_database_without_the_migration(self):
+        class OperationalError(Exception):
+            pass
+        for code in (1054, 1146):  # unknown column, unknown table
+            error = OperationalError(code, "Unknown column 's.graph_min_range' in 'field list'")
+            self.assertEqual((None, []), chart.graph_settings(self.cursor(error=error), "temp_ext"))
+        with self.assertRaises(OperationalError):  # any other error is not hidden
+            chart.graph_settings(self.cursor(error=OperationalError(2013, "Lost connection")), "temp_ext")
+
+
+class MinRangeTest(unittest.TestCase):
+
+    def test_scale_widened_around_the_values(self):
+        buckets = [(0, 1013.0, 1012.0, 1014.5, 1)]
+        self.assertEqual((1003.25, 1023.25), chart.value_range(buckets, 20))
+        self.assertEqual((1012.0, 1014.5), chart.value_range(buckets))
+        self.assertEqual((1012.0, 1014.5), chart.value_range(buckets, 2))  # values already higher than that
+        self.assertEqual((5.0, 15.0), chart.value_range([(0, 10.0, 10.0, 10.0, 1)], 10))  # flat
+
+
 class FetchBucketsTest(unittest.TestCase):
 
     def test_query_parameters_and_bucket_times(self):
@@ -193,10 +247,50 @@ class SvgTest(unittest.TestCase):
         week = chart.time_ticks(start, start + 7 * DAY, 8)
         self.assertTrue(all("/" in label for _, label in week), week)  # dates only
 
+    def rects(self, root):
+        """(y, height, colour) of the colour bands (the white background of the plot left out)."""
+        return [(float(r.get("y")), float(r.get("height")), r.get("fill"))
+                for r in root.iter(SVG + "rect") if r.get("fill") != "#fff"]
+
+    def test_bands_behind_the_curve_within_the_scale(self):
+        start = 1764000000
+        bands = [(None, -10.0, "#b9cbf0"), (-10.0, 0.0, "#dcedfb"), (0.0, 10.0, "#ddf2d6"), (20.0, None, "#fcf4c2")]
+        buckets = buckets_every(900, start, 96, lambda i: (i % 8) - 2.0)  # -3 to 6 °C
+        for svg in (chart.sparkline_svg(buckets, start, start + DAY, 900, 100, 40, bands=bands),
+                    chart.chart_svg(buckets, start, start + DAY, 900, 980, 392, bands=bands)):
+            root = parse_svg(svg)
+            rects = self.rects(root)
+            # Only the bands crossing the scale: below 0 and 0-10 (10-20 has none, 20+ and -10- are off scale)
+            self.assertEqual(["#dcedfb", "#ddf2d6"], [colour for _, _, colour in rects])
+            height = float(root.get("height"))
+            for y, h, _ in rects:
+                self.assertTrue(0 <= y and h > 0 and y + h <= height, (y, h, height))
+            # Drawn first: the grid and the curve are over them
+            tags = [child.tag for child in root]
+            first_curve = min(tags.index(tag) for tag in (SVG + "polygon", SVG + "polyline") if tag in tags)
+            self.assertTrue(all(i < first_curve for i, child in enumerate(root) if child.get("fill") == "#ddf2d6"))
+        # Thumbnail: the bands fill the image up to its edges (beyond the padding), with the line alone over them
+        root = parse_svg(chart.sparkline_svg(buckets, start, start + DAY, 900, 100, 40, bands=bands))
+        rects = self.rects(root)
+        self.assertAlmostEqual(0, rects[-1][0])
+        self.assertAlmostEqual(40, rects[0][0] + rects[0][1])
+        self.assertIsNone(root.find(SVG + "polygon"))
+        self.assertIsNotNone(parse_svg(chart.sparkline_svg(buckets, start, start + DAY, 900, 100, 40)).find(SVG + "polygon"))
+
+    def test_min_range_keeps_a_calm_day_flat(self):
+        start = 1764000000
+        buckets = buckets_every(900, start, 96, lambda i: 1013.0 + (i % 4) * 0.5)  # 2.5 hPa
+        root = parse_svg(chart.chart_svg(buckets, start, start + DAY, 900, 980, 392, unit="hPa", min_range=20))
+        values = [float(t.text) for t in root.iter(SVG + "text") if t.text.replace(".", "").isdigit()]
+        self.assertGreaterEqual(max(values) - min(values), 20)
+
 
 class FakeCursor:
     """Answers the few queries of graph.svg.py and measures.json.py."""
     SENSORS = [(b"temp_ext", "Température", "°C", 1, 0), (b"pressure", "Pression", "hPa", 1, 0)]
+    # graph_settings(): rows of the LEFT JOIN sensors / graph_colour_bands
+    SETTINGS = {"temp_ext": [(10, None, 0, "#dcedfb"), (10, 0, 10, "#ddf2d6"), (10, 20, None, "#fcf4c2")],
+                "pressure": [(20, None, None, None)]}
 
     def __init__(self, log):
         self.log = log
@@ -212,6 +306,8 @@ class FakeCursor:
             self.rows = self.SENSORS
         elif sql.startswith("SELECT sensor_label, unit FROM sensors"):
             self.rows = [(s[1], s[2]) for s in self.SENSORS if s[0].decode() == params[0]]
+        elif sql.startswith("SELECT s.graph_min_range"):
+            self.rows = self.SETTINGS.get(params[0], [])
         elif sql.startswith("SELECT MIN(epochtimestamp)"):
             self.rows = [(1500000000,)]
         elif sql.startswith("SELECT epochtimestamp, measure"):
@@ -272,6 +368,40 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertEqual(96, len(data["buckets"]))
         self.assertEqual([1764000000, 12.35, 11.0, 13.0, 15], data["buckets"][0])  # decimals + 1
         self.assertEqual([1764000000, 12.35], data["last"])
+        self.assertEqual(20, data["sensor"]["min_range"])
+        self.assertEqual([], data["sensor"]["bands"])
+
+    def test_measures_json_graph_settings(self):
+        data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
+        self.assertEqual(10, data["sensor"]["min_range"])
+        self.assertEqual([[None, 0, "#dcedfb"], [0, 10, "#ddf2d6"], [20, None, "#fcf4c2"]], data["sensor"]["bands"])
+        self.assertNotIn("bands", data["sensors"][0])  # only for the sensor shown
+
+    def test_graph_svg_bands_and_min_range(self):
+        # Measures from 11 to 13 °C, scale of at least 10 °C: from 7 to 17, over the bands below 10 and 10-20
+        _, body = self.run_script("graph.svg", "sensor=temp_ext&maxepoch=1764086399&width=100")
+        fills = [r.get("fill") for r in parse_svg(body).iter(SVG + "rect")]
+        self.assertEqual(["#ddf2d6"], fills)
+
+    def test_graph_svg_without_the_migration(self):
+        # A station updated by 'git pull' before running db_migrate.sh: graphs drawn as before
+        class OperationalError(Exception):
+            pass
+        saved = FakeCursor.execute
+
+        def execute(cursor, sql, params=()):
+            if "graph_min_range" in sql:
+                raise OperationalError(1054, "Unknown column 's.graph_min_range' in 'field list'")
+            return saved(cursor, sql, params)
+        try:
+            FakeCursor.execute = execute
+            head, body = self.run_script("graph.svg", "sensor=temp_ext&maxepoch=1764086399&width=100")
+            self.assertIn("max-age", head)
+            self.assertIsNotNone(parse_svg(body).find(SVG + "polyline"))
+            data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
+            self.assertEqual((None, []), (data["sensor"]["min_range"], data["sensor"]["bands"]))
+        finally:
+            FakeCursor.execute = saved
 
     def test_measures_json_defaults_and_unknown_sensor(self):
         data = json.loads(self.run_script("measures.json", "")[1])

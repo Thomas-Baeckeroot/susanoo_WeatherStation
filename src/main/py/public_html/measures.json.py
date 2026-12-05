@@ -5,8 +5,9 @@
 Measures of one sensor for the graph page html/graph.html, reduced to one bucket per pixel column:
     measures.json?sensor=temp_ext[&end=<epoch>][&span=<s> | &start=<epoch>][&points=<n>]
 Default: the 24 hours up to now, the sensor of highest priority. Answers in JSON:
-    {"sensor": {...}, "sensors": [{...}], "start", "end", "step", "sample", "first", "last": [epoch, value],
-     "buckets": [[start of bucket, average, min, max, count], ...]}
+    {"sensor": {..., "min_range", "bands": [[from, to, colour], ...]}, "sensors": [{...}], "start", "end",
+     "step", "sample", "first", "last": [epoch, value], "buckets": [[start of bucket, average, min, max, count]]}
+"min_range" and "bands" (see chart.graph_settings()): null and [] when not set.
 or {"error": "..."} (always with HTTP 200: CGI scripts of http.server cannot set the status).
 """
 
@@ -109,6 +110,8 @@ def measures(parameters):
         if sensor is None:
             return {"error": "Capteur inconnu : %s" % wanted, "sensors": sensors}
         name = sensor["name"]
+        min_range, bands = chart.graph_settings(curs, name)
+        sensor = dict(sensor, min_range=min_range, bands=[list(band) for band in bands])
         curs.execute("SELECT MIN(epochtimestamp) FROM raw_measures WHERE sensor = %s", (name,))
         first = curs.fetchone()[0]
         curs.execute("SELECT epochtimestamp, measure FROM raw_measures WHERE sensor = %s"
