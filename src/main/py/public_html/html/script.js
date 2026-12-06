@@ -21,6 +21,25 @@ let playing = false;
 // restarted, or of another day) is then ignored, so that only one playback loop ever runs
 let playGeneration = 0;
 
+// Texts in the visitor's or the site's language, sent by captures.json (see i18n.py); in English until then
+let texts = {
+    title: "Pictures", play: "Play the daylight pictures in a loop (Space)", pause: "Pause (Space)",
+    no_pictures: "No pictures for this date!", picture: "Picture of the camera",
+};
+
+function applyPage(page) {
+    if (page && page.texts && page.texts.capture) {
+        texts = Object.assign({}, texts, page.texts.capture);
+        document.documentElement.lang = page.language;
+        document.title = texts.title + " – " + page.title;
+        document.querySelectorAll("[data-text]").forEach(function (element) {
+            element.textContent = texts[element.dataset.text] || element.textContent;
+        });
+        document.getElementById("capture-img").alt = texts.picture;
+    }
+    document.documentElement.classList.remove("untranslated");
+}
+
 async function fetchData(sensor, year, month, day) {
     console.log(".fetchData('" + sensor + "', '" + year + "', '" + month + "', '" + day + "') - start method");
     // Construct the URL with parameters for the fetch call
@@ -47,6 +66,7 @@ async function fetchData(sensor, year, month, day) {
             // const err = `Error while getting list of pictures of sensor '${sensor}' for ISO date '${year}-${month}-${day}'! Got HTTP status '${response.status}'`;
             const err = `Error while getting list of pictures with url '${url}': received HTTP status '${response.status}'`;
             console.error(".fetchData - " + err);
+            applyPage(null);  // the texts written in capture.html
             picturesData = {};
             picturesProperties = {
                 "sensor": null,
@@ -58,6 +78,7 @@ async function fetchData(sensor, year, month, day) {
         }
 
         const data = await response.json();
+        applyPage(data.page);
         if (data.pictures && data.picturesProperties) {
             // Update picturesData with data from capture.json
             picturesData = data.pictures;
@@ -80,6 +101,7 @@ async function fetchData(sensor, year, month, day) {
             sortedPictures = [];
         }
     } catch (error) {
+        applyPage(null);  // the texts written in capture.html
         console.error(".fetchData() - An error occurred during the fetching of data from captures.json:", error.message);
         // Set fallback data when fetch fails
         picturesData = {};
@@ -333,7 +355,7 @@ function daylightHhMms() {
 function updatePlayButton() {
     const button = document.getElementById("playPause");
     button.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
-    button.title = playing ? "Pause (Espace)" : "Lire en boucle les images de jour (Espace)";
+    button.title = playing ? texts.pause : texts.play;
     if (daylightHhMms().length > 1) {
         makeElementClickable(button);
     } else {
@@ -537,7 +559,7 @@ async function refreshDate(sensor, year, month, day) {
     }
     const noPictures = lastHhMm === undefined;
     document.getElementById("error_message").textContent =
-        ((noPictures ? "No pictures for this date! " : "") + serverMessage).trim();
+        ((noPictures ? texts.no_pictures + " " : "") + serverMessage).trim();
 
     await updateDateData();
 

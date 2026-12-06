@@ -5,7 +5,8 @@ import json
 import logging
 import os
 
-from db_module import get_home
+import i18n
+from db_module import get_config, get_home
 from urllib.parse import parse_qsl
 
 HOME = get_home()
@@ -263,6 +264,8 @@ def main():
     log.debug(f"sensor='{sensor}'\tyear='{year}'\tmonth-day='{month}-{day}'\timage='{image}'")
 
     data = get_json_from_folder(sensor, year, month, day)
+    # Texts of the page html/capture.html in the visitor's or the site's language (i18n.py)
+    data["page"] = i18n.for_request(get_config).for_page("capture")
     write_json_content(data)
     log.info("Terminated building json for capture page")
 

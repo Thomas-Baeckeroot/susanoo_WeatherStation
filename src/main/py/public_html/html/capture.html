@@ -1,9 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="untranslated">
 <head>
     <link rel="stylesheet" type="text/css" href="styles.css">
     <meta charset="UTF-8">
-    <title>Picture selector</title>
+    <title>Pictures</title>
+    <!-- Texts in the visitor's or the site's language, sent by captures.json: those of [data-text] elements
+         replaced, hidden until then (written here in English, shown if it cannot be read) -->
+    <style>.untranslated [data-text] { visibility: hidden; }</style>
     <script src="script.js"></script>
 </head>
 <body>
@@ -13,7 +16,7 @@
         <table class="table-picture-selector">
             <tbody>
             <tr style="text-align: left;">
-                <td><a href="../index.html">accueil</a></td>
+                <td><a href="../index.html" data-text="home">home</a></td>
                 <th colspan="4" class="cell-hours">0h/12h*</th>
                 <th colspan="4" class="cell-hours">1h</th>
                 <th colspan="4" class="cell-hours">2h</th>
@@ -63,7 +66,7 @@
     <div class="pict-container">
         <div class="picture-frame" style="border: 1px solid #000;">
             <img class="picture-img" src="../html/undefined_4x3.png" id="capture-img"
-                 alt="camera image">
+                 alt="Picture of the camera">
         </div>
         <div class="picture-info" style="border: 1px solid #000;">
             <!-- TODO Place-holder for 'loading' gif -->
@@ -79,7 +82,7 @@
                 <tr>
                     <!--  |⏴ ☼   ☼ ⏵|   Ok on Mac, not on Linux/Firefox -->
                     <td id="firstDaylight" class="buttonDisabled">&#9621;< ☼</td>
-                    <td id="playPause" class="buttonDisabled" title="Lire en boucle les images de jour (Espace)">&#9654;</td>
+                    <td id="playPause" class="buttonDisabled" title="Play the daylight pictures in a loop (Space)">&#9654;</td>
                     <td id="lastDaylight" class="buttonDisabled">☼ >&#9615;</td>
                 </tr>
                 <tr>
@@ -133,7 +136,7 @@
         </div>
     </div>
     <div class="footer">
-        <span id="error_message">loading...</span>
+        <span id="error_message" data-text="loading">loading…</span>
     </div>
 </div> <!-- page -->
 </body>

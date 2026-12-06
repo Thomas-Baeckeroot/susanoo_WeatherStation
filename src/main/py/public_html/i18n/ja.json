@@ -1,0 +1,124 @@
+{
+  "language": "日本語",
+  "site": {
+    "title": "気象観測所"
+  },
+  "format": {
+    "time": "{HH}:{MM}",
+    "time_seconds": "{HH}:{MM}:{SS}",
+    "date": "{m}月{d}日",
+    "date_year": "{yyyy}年{m}月{d}日",
+    "weekday_date": "{m}月{d}日({wd})",
+    "weekday_date_year": "{yyyy}年{m}月{d}日({wd})",
+    "hour": "{H}時",
+    "month_year": "{yyyy}年{mon}",
+    "days": ["日", "月", "火", "水", "木", "金", "土"],
+    "months": ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+    "compass": ["北", "北北東", "北東", "東北東", "東", "東南東", "南東", "南南東", "南", "南南西", "南西", "西南西", "西", "西北西", "北西", "北北西"]
+  },
+  "groups": {
+    "outdoor": "屋外",
+    "sun": "日照",
+    "wind": "風",
+    "rain": "雨",
+    "technical": "技術",
+    "sensors": "センサー",
+    "photos": "写真"
+  },
+  "home": {
+    "last_reading": "最終観測：{date} {time}",
+    "no_recent_reading": "最近の観測なし",
+    "measured_at": "観測日時：{date} {time}",
+    "date_time": "{date} {time}",
+    "no_recent_value": "最近の測定なし",
+    "no_photo_yet": "写真はまだありません",
+    "refresh": "更新",
+    "customise": "カスタマイズ",
+    "database_error": "データベースの読み込みエラー：値を表示できません。"
+  },
+  "customise": {
+    "customise": "カスタマイズ",
+    "done": "完了",
+    "reset": "リセット",
+    "hint": "グループ、センサー、写真の移動、所属グループの変更（各メニュー）、独自グループの作成、不要な項目の非表示ができます。グループ名をクリックすると折りたたまれます。これらの設定はこのブラウザに保存されます。",
+    "new_group": "新しいグループ（例：お気に入り）",
+    "create": "グループを作成",
+    "group_name": "グループ名",
+    "delete_group": "グループを削除（センサーは元のグループに戻ります）",
+    "empty_group": "空のグループ：センサーや写真のメニューでこのグループを選ぶと、ここに移動します。",
+    "group": "グループ",
+    "up": "グループを上へ",
+    "down": "グループを下へ",
+    "before": "前へ移動",
+    "after": "後ろへ移動",
+    "hide": "非表示",
+    "show": "表示",
+    "photo_size": "すべての写真のサイズ",
+    "photo_sizes": {
+      "small": "すべて：小",
+      "medium": "すべて：中",
+      "large": "すべて：大",
+      "full": "すべて：全幅"
+    },
+    "own_size": "この写真のサイズ",
+    "own_sizes": {
+      "small": "小",
+      "medium": "中",
+      "large": "大",
+      "full": "全幅"
+    },
+    "language": "言語",
+    "site_language": "{name}（サイト）",
+    "refreshing": "更新中…"
+  },
+  "graph": {
+    "title": "グラフ",
+    "home": "ホーム",
+    "sensor": "センサー：",
+    "spans_label": "表示期間",
+    "spans": {
+      "86400": "24時間",
+      "259200": "3日",
+      "604800": "7日",
+      "2592000": "30日",
+      "31536000": "1年"
+    },
+    "previous": "前の期間 (←)",
+    "next": "次の期間 (→)",
+    "now": "現在",
+    "now_title": "現在まで (End)",
+    "until_now": "現在",
+    "chart_label": "測定値のグラフ",
+    "loading": "読み込み中…",
+    "hint": "ホバーまたはタッチ：その時点の値。マウスでドラッグ：期間を拡大。矢印キー ← →：前 / 次の期間。",
+    "no_data": "この期間の測定値はありません",
+    "no_measure": "測定値なし",
+    "no_recent_value": "最近の測定なし",
+    "min": "最小",
+    "max": "最大",
+    "average": "平均",
+    "measures": "測定値 {count} 件",
+    "sampled": "（{minutes} 分ごとに 1 件）",
+    "mean_direction": "平均方向",
+    "steadiness": "安定度",
+    "tooltip_steadiness": "安定度 {percent} %",
+    "tooltip_range": "最小 {min} · 最大 {max}",
+    "load_failed": "測定値を読み込めませんでした（{error}）"
+  },
+  "capture": {
+    "title": "写真",
+    "home": "ホーム",
+    "play": "日中の写真をループ再生（スペース）",
+    "pause": "一時停止（スペース）",
+    "no_pictures": "この日付の写真はありません！",
+    "loading": "読み込み中…",
+    "picture": "カメラの写真"
+  },
+  "errors": {
+    "graph": "エラー",
+    "unknown_sensor": "不明なセンサー：{name}",
+    "busy": "サーバーは他の長い期間を読み込み中です。しばらくしてから再試行してください",
+    "too_long": "リクエストが長すぎます。より短い期間をお試しください",
+    "server": "サーバーエラー（詳細はサーバーのログを参照）"
+  }
+}

@@ -1,8 +1,9 @@
 -- Groups of the home page (index.html.py), curated on the master like the graph settings (the remote sync does
 -- not copy them):
 -- - sensors.home_group: the key of the sensor's group, NULL for the group of the sensors without one. The keys
---   outdoor, sun, wind, rain and technical are written in the page's language (Extérieur, Soleil, Vent, Pluie,
---   Technique), any other key as is (e.g. 'Serre'; keys starting with '_' or 'u:' are the page's own, avoid them).
+--   outdoor, sun, wind, rain and technical are written in the page's language (catalogues of
+--   src/main/py/public_html/i18n/, e.g. Outdoor, Sun, Wind, Rain, Technical in English), any other key as is (e.g.
+--   'Greenhouse'; keys starting with '_' or 'u:' are the page's own, avoid them).
 -- Groups are shown by the highest priority of their sensors, and folded when it is below 35; the sensors of a
 -- group by priority. Each visitor may then reorder, fold or hide them in their own browser.
 -- Changed with SQL, as the collector user (or root), e.g.:

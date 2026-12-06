@@ -1,0 +1,124 @@
+{
+  "language": "Español",
+  "site": {
+    "title": "Estación meteorológica"
+  },
+  "format": {
+    "time": "{HH}:{MM}",
+    "time_seconds": "{HH}:{MM}:{SS}",
+    "date": "{d}/{mm}",
+    "date_year": "{d}/{mm}/{yyyy}",
+    "weekday_date": "{wd} {d}/{mm}",
+    "weekday_date_year": "{wd} {d}/{mm}/{yyyy}",
+    "hour": "{H} h",
+    "month_year": "{mon} {yyyy}",
+    "days": ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
+    "months": ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"],
+    "compass": ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"]
+  },
+  "groups": {
+    "outdoor": "Exterior",
+    "sun": "Sol",
+    "wind": "Viento",
+    "rain": "Lluvia",
+    "technical": "Técnico",
+    "sensors": "Sensores",
+    "photos": "Fotos"
+  },
+  "home": {
+    "last_reading": "Última lectura: {date} a las {time}",
+    "no_recent_reading": "Sin lecturas recientes",
+    "measured_at": "Medido el {date} a las {time}",
+    "date_time": "{date} {time}",
+    "no_recent_value": "sin medida reciente",
+    "no_photo_yet": "Aún no hay foto",
+    "refresh": "Actualizar",
+    "customise": "Personalizar",
+    "database_error": "Error al leer la base de datos: valores no disponibles."
+  },
+  "customise": {
+    "customise": "Personalizar",
+    "done": "Listo",
+    "reset": "Restablecer",
+    "hint": "Mueva los grupos, los sensores y las fotos, cámbielos de grupo (su menú) o cree sus propios grupos, oculte los que no necesite; un clic en el nombre de un grupo lo pliega. Estas opciones se quedan en este navegador.",
+    "new_group": "Nuevo grupo (p. ej. Favoritos)",
+    "create": "Crear el grupo",
+    "group_name": "Nombre del grupo",
+    "delete_group": "Eliminar el grupo (sus sensores vuelven a su grupo)",
+    "empty_group": "Grupo vacío: elíjalo en el menú de un sensor o de una foto para ponerlo aquí.",
+    "group": "Grupo",
+    "up": "Subir el grupo",
+    "down": "Bajar el grupo",
+    "before": "Mover antes",
+    "after": "Mover después",
+    "hide": "Ocultar",
+    "show": "Mostrar",
+    "photo_size": "Tamaño de todas las fotos",
+    "photo_sizes": {
+      "small": "Todas: pequeñas",
+      "medium": "Todas: medianas",
+      "large": "Todas: grandes",
+      "full": "Todas: ancho completo"
+    },
+    "own_size": "Tamaño de esta foto",
+    "own_sizes": {
+      "small": "Pequeña",
+      "medium": "Mediana",
+      "large": "Grande",
+      "full": "Ancho completo"
+    },
+    "language": "Idioma",
+    "site_language": "{name} (sitio)",
+    "refreshing": "Actualizando…"
+  },
+  "graph": {
+    "title": "Gráfico",
+    "home": "inicio",
+    "sensor": "Sensor:",
+    "spans_label": "Periodo mostrado",
+    "spans": {
+      "86400": "24 h",
+      "259200": "3 d",
+      "604800": "7 d",
+      "2592000": "30 d",
+      "31536000": "1 año"
+    },
+    "previous": "Periodo anterior (←)",
+    "next": "Periodo siguiente (→)",
+    "now": "Ahora",
+    "now_title": "Hasta ahora (Fin)",
+    "until_now": "ahora",
+    "chart_label": "Gráfico de las medidas",
+    "loading": "Cargando…",
+    "hint": "Pasar el ratón o tocar: valor en un instante. Arrastrar con el ratón: zoom en un periodo. Flechas ← →: periodo anterior / siguiente.",
+    "no_data": "Sin medidas en este periodo",
+    "no_measure": "Sin medidas",
+    "no_recent_value": "sin medida reciente",
+    "min": "Mín",
+    "max": "Máx",
+    "average": "Media",
+    "measures": "{count} medidas",
+    "sampled": "(una cada {minutes} min)",
+    "mean_direction": "Dirección media",
+    "steadiness": "Constancia",
+    "tooltip_steadiness": "constancia {percent} %",
+    "tooltip_range": "mín {min} · máx {max}",
+    "load_failed": "No se pudieron cargar las medidas ({error})"
+  },
+  "capture": {
+    "title": "Fotos",
+    "home": "inicio",
+    "play": "Reproducir en bucle las imágenes diurnas (Espacio)",
+    "pause": "Pausa (Espacio)",
+    "no_pictures": "¡No hay fotos en esta fecha!",
+    "loading": "cargando…",
+    "picture": "Foto de la cámara"
+  },
+  "errors": {
+    "graph": "Error",
+    "unknown_sensor": "Sensor desconocido: {name}",
+    "busy": "El servidor ya está leyendo otros periodos largos: inténtelo de nuevo en un momento",
+    "too_long": "Solicitud demasiado larga: pruebe un periodo más corto",
+    "server": "Error del servidor (detalles en su registro)"
+  }
+}

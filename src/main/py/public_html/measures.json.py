@@ -12,6 +12,8 @@ Default: the 24 hours up to now, the sensor of highest priority. Answers in JSON
 set. Kind "direction": buckets [start of bucket, mean direction, same, same, count, steadiness from 0 to 1]
 (chart.direction_bucket()).
 or {"error": "..."} (always with HTTP 200: CGI scripts of http.server cannot set the status).
+Both with the page's texts in the visitor's or the site's language (i18n.py): "page": {"language", "title", "texts":
+{"format": ..., "graph": ...}}, for html/graph.js.
 """
 
 import contextlib
@@ -24,6 +26,7 @@ import urllib.parse
 
 import chart
 import db_module
+import i18n
 
 logging.basicConfig(
     filename=db_module.get_home() + "/susanoo-web.log",
@@ -42,7 +45,6 @@ MAX_READ_SECONDS = 30
 # internet can ask for them: at most this many at once (the index page shares the disks). Further requests get
 # an answer at once instead of piling up.
 LONG_READS_AT_ONCE = 2
-BUSY = "Le serveur lit déjà d'autres longues périodes : réessayez dans un moment"
 
 
 def int_parameter(parameters, name, default, low, high):
@@ -97,7 +99,7 @@ def answer(document):
     print(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
 
 
-def measures(parameters):
+def measures(parameters, texts):
     now = int(time.time())
     end = int_parameter(parameters, "end", now + 60, 0, 2 ** 31 - 1)
     span = int_parameter(parameters, "span", DEFAULT_PERIOD, 60, MAX_PERIOD)
@@ -119,7 +121,7 @@ def measures(parameters):
         sensor = next((s for s in sensors if s["name"] == wanted), None) if wanted else \
             (sensors[0] if sensors else None)
         if sensor is None:
-            return {"error": "Capteur inconnu : %s" % wanted, "sensors": sensors}
+            return {"error": texts("errors.unknown_sensor", name=wanted), "sensors": sensors}
         name = sensor["name"]
         settings = chart.graph_settings(curs, name)
         sensor = dict(sensor, min_range=settings.min_range, bands=[list(band) for band in settings.bands],
@@ -133,7 +135,7 @@ def measures(parameters):
         with long_read_slot(end - start > chart.CHUNK_SECONDS) as allowed:
             if not allowed:
                 log.warning("%s %d s: busy, %d long reads already running", name, end - start, LONG_READS_AT_ONCE)
-                return {"error": BUSY, "sensors": sensors}
+                return {"error": texts("errors.busy"), "sensors": sensors}
             buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=sql_started + MAX_READ_SECONDS,
                                           kind=settings.kind)
         sql_seconds = time.monotonic() - sql_started
@@ -160,15 +162,16 @@ def measures(parameters):
 
 def main():
     parameters = urllib.parse.parse_qs(os.environ.get("QUERY_STRING", ""))
+    texts = i18n.for_request(db_module.get_config)
     try:
-        document = measures(parameters)
+        document = measures(parameters, texts)
     except Exception as error:
         log.exception("measures.json failed for %r", parameters)
         # MariaDB error 1969: max_statement_time exceeded (pymysql: the code is the first argument)
         timeout = isinstance(error, chart.QueryTimeout) or (getattr(error, "args", None) or (None,))[0] == 1969
         # Details in the log only: the error text may hold the DB account, a path... and anyone can read this
-        document = {"error": "Requête trop longue, essayez une période plus courte" if timeout
-                    else "Erreur du serveur (détails dans son journal)"}
+        document = {"error": texts("errors.too_long") if timeout else texts("errors.server")}
+    document["page"] = texts.for_page("format", "graph")
     answer(document)
 
 

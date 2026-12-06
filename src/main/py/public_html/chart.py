@@ -13,6 +13,8 @@ import math
 import re
 import time
 
+import i18n
+
 # Bucket durations, from the measuring period (a minute), that keep buckets on round clock times (all divide a
 # day), then whole days. Nothing between 3 h and 1 day: such buckets alternate day and night, and their
 # averages would zigzag
@@ -53,8 +55,6 @@ SETTINGS_COLUMNS = (
 # where the wind comes from): averaged as unit vectors, drawn as dots on a compass scale. None: a line
 DIRECTION = "direction"
 KINDS = (DIRECTION,)
-# Compass points every 22.5°, from the north (French initials: O = ouest, west), as html/graph.js
-COMPASS_POINTS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO")
 
 GraphSettings = collections.namedtuple("GraphSettings", "min_range bands kind floor ceiling")
 NO_SETTINGS = GraphSettings(None, (), None, None, None)
@@ -193,16 +193,6 @@ def direction_bucket(row):
     angle = math.degrees(math.atan2(east, north)) % 360.0 if steadiness > 1e-9 else 0.0
     angle = 0.0 if angle >= 360.0 else angle  # -1e-15 % 360 == 360.0
     return first, angle, angle, angle, count, steadiness
-
-
-def compass_point(degrees):
-    """The compass point of a direction: 'NNO' for 337°."""
-    return COMPASS_POINTS[int(math.floor(degrees % 360.0 / 22.5 + 0.5)) % 16]
-
-
-def format_direction(degrees):
-    """'NNO (337°)': as the index page and html/graph.js write a direction."""
-    return "%s (%d°)" % (compass_point(degrees), int(round(degrees)) % 360)
 
 
 def graph_settings(curs, sensor):
@@ -366,11 +356,12 @@ def svg_document(width, height, body, title=None):
             ' font-family="sans-serif">%s%s</svg>' % (width, height, width, height, title_element, body))
 
 
-def no_data_svg(width, height, title=None):
+def no_data_svg(width, height, title=None, text=None):
+    """An SVG without a graph: the text (e.g. "No measure in this period") on a large one, "—" on a thumbnail."""
     font_size = max(8, min(14, height // 3))
     body = ('<text x="%d" y="%d" text-anchor="middle" dominant-baseline="middle" font-size="%d" fill="%s">'
             '%s</text>' % (width // 2, height // 2, font_size, TEXT_COLOUR,
-                           "—" if width < 200 else "Pas de mesure sur cette période"))
+                           escape(text) if text and width >= 200 else "—"))
     return svg_document(width, height, body, title)
 
 
@@ -383,7 +374,7 @@ def sparkline_svg(buckets, start, end, step, width, height, title=None, min_rang
                   floor=None, ceiling=None):
     """Thumbnail of the index page: the average line over a light area, the last value marked, no text.
     min_range, bands, kind, floor and ceiling: see graph_settings(). Over colour bands, the line has no area: it would dull
-    them. Directions: dots on a scale from north (bottom) to north (top), dashed lines at E, S and O."""
+    them. Directions: dots on a scale from north (bottom) to north (top), dashed lines at E, S and W."""
     if not buckets:
         return no_data_svg(width, height, title)
     if kind == DIRECTION:
@@ -436,8 +427,10 @@ def direction_sparkline_svg(buckets, start, end, step, width, height, title=None
     return svg_document(width, height, "".join(parts), title)
 
 
-def time_ticks(start, end, max_ticks):
-    """[(epoch, label)] on round local times (hours, then midnights) inside [start, end)."""
+def time_ticks(start, end, max_ticks, texts=None):
+    """[(epoch, label)] on round local times (hours, then midnights) inside [start, end), written in the language
+    of `texts` (i18n.Texts, English by default)."""
+    texts = texts or i18n.Texts()
     hour_choices = (1, 2, 3, 6, 12, 24)
     hours = next((h for h in hour_choices if (end - start) / (h * 3600.0) <= max_ticks), None)
     ticks = []
@@ -447,10 +440,7 @@ def time_ticks(start, end, max_ticks):
         while epoch < end:
             local = time.localtime(epoch)
             if local.tm_min == 0 and local.tm_hour % hours == 0:
-                if local.tm_hour == 0:
-                    ticks.append((epoch, "%d/%02d" % (local.tm_mday, local.tm_mon)))
-                else:
-                    ticks.append((epoch, "%dh" % local.tm_hour))
+                ticks.append((epoch, texts.local("date" if local.tm_hour == 0 else "hour", epoch)))
             epoch += 3600
         return ticks
     days = int(math.ceil((end - start) / 86400.0 / max_ticks))
@@ -458,7 +448,7 @@ def time_ticks(start, end, max_ticks):
     while epoch < end:
         local = time.localtime(epoch)
         if local.tm_hour == 0 and local.tm_min == 0 and local.tm_yday % days == 0:
-            ticks.append((epoch, "%d/%02d" % (local.tm_mday, local.tm_mon)))
+            ticks.append((epoch, texts.local("date", epoch)))
             epoch += 86400 - 7200  # next local midnight is ~1 day later (DST: 23 or 25 h)
         epoch += 3600
     return ticks
@@ -471,12 +461,13 @@ def compass_ticks(plot_height):
 
 
 def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min_range=None, bands=(), kind=None,
-              floor=None, ceiling=None):
+              floor=None, ceiling=None, texts=None):
     """Graph with axes: min-max band, average line, value and time scales (local time), ending on round values.
     min_range, bands, kind, floor and ceiling: see graph_settings(). Directions: one dot per bucket (see dot_opacity()) on a
-    compass scale, without band nor unit."""
+    compass scale, without band nor unit. Texts in the language of `texts` (i18n.Texts, English by default)."""
+    texts = texts or i18n.Texts()
     if not buckets:
-        return no_data_svg(width, height, title)
+        return no_data_svg(width, height, title, texts("graph.no_data"))
     direction = kind == DIRECTION
     left, right, top, bottom = 46, 10, 8, 20
     plot_width, plot_height = width - left - right, height - top - bottom
@@ -504,8 +495,9 @@ def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min
                      % (left, left + plot_width, y(value), y(value), GRID_COLOUR))
         parts.append('<text x="%d" y="%.1f" text-anchor="end" dominant-baseline="middle" font-size="11"'
                      ' fill="%s">%s</text>' % (left - 4, y(value), TEXT_COLOUR,
-                                              compass_point(value) if direction else format_number(value, y_step)))
-    for epoch, label in time_ticks(start, end, max(2, plot_width // 60)):
+                                              escape(texts.compass_point(value)) if direction
+                                              else format_number(value, y_step)))
+    for epoch, label in time_ticks(start, end, max(2, plot_width // 60), texts):
         parts.append('<line x1="%.1f" x2="%.1f" y1="%d" y2="%d" stroke="%s" stroke-width="1"/>'
                      % (x_of(epoch), x_of(epoch), top, top + plot_height, GRID_COLOUR))
         parts.append('<text x="%.1f" y="%d" text-anchor="middle" font-size="11" fill="%s">%s</text>'
