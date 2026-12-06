@@ -30,7 +30,8 @@ SPAN_SECONDS = 86400
 MAX_SENSORS = 60
 # Sensor names: VARBINARY(8) on the Raspberry Pis, a few more characters on the master; nothing else is queried
 SENSOR_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
-# Longest query (s), and time after which the remaining sensors are left out: the page shows the others
+# Longest query (s), and time of the whole request: the queries are cut at it (the session's max_statement_time
+# lowered as it gets near), the remaining sensors left out (the page shows the others)
 MAX_STATEMENT_SECONDS = 20
 DEADLINE_SECONDS = 25
 
@@ -53,7 +54,8 @@ def sensor_names(parameters):
 
 
 def thumbnails(curs, names, end, width, height, deadline):
-    """{sensor: SVG} of the known sensors among `names`."""
+    """{sensor: SVG} of the known sensors among `names`. A sensor that cannot be read is left out, not the others;
+    those after the deadline too. The session's max_statement_time is MAX_STATEMENT_SECONDS at first."""
     if not names:
         return {}
     curs.execute("SELECT name, sensor_label FROM sensors WHERE name IN (" + ", ".join(["%s"] * len(names)) + ")",
@@ -62,15 +64,23 @@ def thumbnails(curs, names, end, width, height, deadline):
     start = end - SPAN_SECONDS
     step = chart.bucket_step(start, end, width)  # one bucket per pixel column at most
     svgs = {}
+    statement_seconds = MAX_STATEMENT_SECONDS
     for name in names:
         if name not in labels:
             continue
-        try:
-            settings = chart.graph_settings(curs, name)
-            buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=deadline, kind=settings.kind)
-        except chart.QueryTimeout:
+        remaining = deadline - time.monotonic()
+        if remaining < 1:
             log.warning("Deadline reached: %s and the next sensors left out", name)
             break
+        try:
+            if remaining < statement_seconds - 1:  # no query ends much after the deadline (one SET per second)
+                statement_seconds = remaining
+                curs.execute("SET SESSION max_statement_time = %s", (round(statement_seconds, 1),))
+            settings = chart.graph_settings(curs, name)
+            buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=deadline, kind=settings.kind)
+        except Exception:  # e.g. a query cut by max_statement_time: the other sensors still get theirs
+            log.exception("Thumbnail of %s left out", name)
+            continue
         svgs[name] = chart.sparkline_svg(buckets, start, end, step, width, height, title=labels[name] or name,
                                          **settings._asdict())
     return svgs

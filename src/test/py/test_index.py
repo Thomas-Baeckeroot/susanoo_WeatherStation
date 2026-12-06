@@ -25,6 +25,7 @@ NOW = 1764331200  # 2025-11-28 12:00 UTC
 SENSORS = [
     (b"temp_ext", 80, "Température <ext>", "°C", 1, None),
     (b"lum_ext", 60, "Luminosité", "lux", 0, None),  # an old value: its time is shown
+    (b"counter", 55, "Compteur", "", None, None),  # no decimals set
     (b"pressure", 50, "Pression", "hPa", 1, None),  # no recent value
     (b"wind_dir", 45, "Direction du vent", "°", 0, None),
     (b"cpu", 20, "CPU", "°C", 1, None),
@@ -52,7 +53,7 @@ class Cursor:
             raise RuntimeError(2013, "Lost connection to server during query")
         if "MAX(epochtimestamp)" in sql:
             self.rows = [(b"temp_ext", NOW - 60, 12.34), (b"wind_dir", NOW - 60, Cursor.wind_dir),
-                         (b"lum_ext", NOW - 3 * 3600, 25.0), (b"cpu", NOW - 60, 41.0)]
+                         (b"lum_ext", NOW - 3 * 3600, 25.0), (b"cpu", NOW - 60, 41.0), (b"counter", NOW - 60, 1234567.0)]
         elif sql.lstrip().startswith("SELECT  name, priority"):
             self.rows = SENSORS
         elif sql.startswith("SELECT name FROM sensors WHERE graph_kind = %s"):
@@ -126,6 +127,8 @@ class IndexTest(unittest.TestCase):
         self.assertNotIn('class="when"', temperature)  # a recent value: no time
         self.assertIn('class="tile minor"', self.tile(page, "cpu"))  # priority below 35
         self.assertNotIn('data-sensor="hidden"', page)
+        # No decimals set: up to 6, without trailing zeros nor exponent
+        self.assertIn('<span class="value">1234567</span>', self.tile(page, "counter"))
 
     def test_old_and_missing_values(self):
         page = self.page()
@@ -209,7 +212,8 @@ class IndexTest(unittest.TestCase):
     def test_database_error_still_gives_a_page(self):
         Cursor.failing = True
         page = self.page()
-        self.assertIn('<div class="error">Exception : ', page)
+        self.assertIn('<div class="error">Erreur de lecture de la base de données', page)
+        self.assertNotIn("Lost connection", page)  # only in the log: it may name the account and host
         self.assertIn("Aucun relevé récent", page)
         self.assertIn("</html>", page)
 

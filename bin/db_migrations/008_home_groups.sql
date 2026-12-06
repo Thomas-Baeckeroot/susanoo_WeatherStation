@@ -22,7 +22,7 @@ UPDATE sensors SET home_group = 'outdoor'
            OR sensor_type LIKE 'weatherlink:%:hum\_out%'
            OR sensor_type LIKE 'weatherlink:%:bar\_sea\_level%'
            OR sensor_type LIKE 'weatherlink:%:bar' OR sensor_type LIKE 'weatherlink:%:bar@%'
-           OR sensor_type LIKE 'weatherlink:%:dew\_point%');
+           OR sensor_type LIKE 'weatherlink:%:dew\_point' OR sensor_type LIKE 'weatherlink:%:dew\_point@%');
 UPDATE sensors SET home_group = 'sun'
     WHERE home_group IS NULL
       AND (name = 'lum_ext'
@@ -35,4 +35,5 @@ UPDATE sensors SET home_group = 'technical'
     WHERE home_group IS NULL
       AND (name IN ('CPU_temp', 'CPU_tmp1')
            OR sensor_type LIKE 'weatherlink:%:temp\_in%' OR sensor_type LIKE 'weatherlink:%:hum\_in%'
+           OR sensor_type LIKE 'weatherlink:%:dew\_point\_in%'
            OR sensor_type LIKE 'weatherlink:%:battery\_percent%');

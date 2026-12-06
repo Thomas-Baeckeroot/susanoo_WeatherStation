@@ -124,7 +124,10 @@ def format_value(value, decimals, unit, direction):
     if direction:
         return escape_html(chart.format_direction(value))
     try:
-        text = "%.*f" % (max(0, min(int(decimals), 6)), value) if decimals is not None else "%g" % value
+        if decimals is not None:
+            text = "%.*f" % (max(0, min(int(decimals), 6)), value)
+        else:  # no setting: up to 6 decimals, without trailing zeros nor exponent
+            text = ("%.6f" % value).rstrip("0").rstrip(".")
     except (TypeError, ValueError):
         text = escape_html(str(value))
     return text + ('<span class="unit"> ' + escape_html(unit) + '</span>' if unit else "")
@@ -296,7 +299,9 @@ def main():
           '<div class="actions"><a class="button" id="refresh" href="index.html">↻ Rafraîchir</a>'
           '<button type="button" id="customise" hidden>Personnaliser</button></div></header>\n'
           '<div class="edit-bar" id="edit-bar"></div>\n' +
-          ('<div class="error">Exception : ' + escape_html(str(error)) + '</div>\n' if error else "") +
+          # The error itself only in the log: it may name the database account and host
+          ('<div class="error">Erreur de lecture de la base de données : valeurs indisponibles.</div>\n'
+           if error else "") +
           '<main id="blocks">' + body + '</main>\n</div>\n'
           '<script>\n' + page_file("html/home.js") + '\n</script>\n</body>\n</html>')
     log.info("Terminated generating index.html")

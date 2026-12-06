@@ -96,13 +96,7 @@
         const names = wanted.map((tile) => tile.dataset.sensor);
         names.forEach((name) => requested.add(name));
         if (mode !== "json") {
-            wanted.forEach((tile) => {
-                const image = document.createElement("img");
-                image.alt = "";
-                image.src = "graph.svg?sensor=" + encodeURIComponent(tile.dataset.sensor) + "&maxepoch=" + end +
-                    "&width=100";
-                tile.querySelector(".spark").appendChild(image);
-            });
+            wanted.forEach(svgThumbnail);
             return;
         }
         const width = Math.round(wanted[0].querySelector(".spark").clientWidth) || 100;
@@ -115,11 +109,19 @@
                     if (svg) {
                         tile.querySelector(".spark").innerHTML = svg;
                     } else {
-                        requested.delete(tile.dataset.sensor);  // asked again with the next ones
+                        // Left out (a name it refuses, too many sensors, a query cut): its own graph.svg instead
+                        svgThumbnail(tile);
                     }
                 });
             })
-            .catch(() => names.forEach((name) => requested.delete(name)));
+            .catch(() => wanted.forEach(svgThumbnail));
+    }
+
+    function svgThumbnail(tile) {
+        const image = document.createElement("img");
+        image.alt = "";
+        image.src = "graph.svg?sensor=" + encodeURIComponent(tile.dataset.sensor) + "&maxepoch=" + end + "&width=100";
+        tile.querySelector(".spark").appendChild(image);
     }
 
     function startThumbnails() {
@@ -265,16 +267,23 @@
 
     const refresh = document.getElementById("refresh");
     const refreshLabel = refresh.textContent;
-    refresh.addEventListener("click", () => {
+    function refreshed() {
+        refresh.classList.remove("busy");
+        refresh.textContent = refreshLabel;
+    }
+    refresh.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+            return;  // opened in another tab or window: this page stays as it is
+        }
         setTimeout(() => {
             refresh.classList.add("busy");
             refresh.textContent = TEXTS.refreshing;
         }, 0);
+        setTimeout(refreshed, 30000);  // navigation stopped (Esc) or failed: usable again
     });
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) {  // back to this page from the browser's cache
-            refresh.classList.remove("busy");
-            refresh.textContent = refreshLabel;
+            refreshed();
         }
     });
 })();
