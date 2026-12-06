@@ -19,6 +19,9 @@ const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "aoû
 const TICK_STEPS = [["h", 1], ["h", 2], ["h", 3], ["h", 6], ["h", 12], ["d", 1], ["d", 2], ["d", 7], ["d", 14],
     ["m", 1], ["m", 2], ["m", 3], ["m", 6], ["y", 1], ["y", 2], ["y", 5]];
 const UNIT_SECONDS = {h: 3600, d: 86400, m: 30.44 * 86400, y: 365.25 * 86400};
+// Sensors of directions in degrees (sensors.graph_kind 'direction', as chart.py): compass points every 22.5°
+const COMPASS_POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO",
+    "NNO"];
 
 const state = {
     sensor: null,
@@ -63,7 +66,23 @@ function formatDateTime(epoch) {
     return formatDate(date) + " " + formatTime(date);
 }
 
+function isDirection(sensor) {
+    return sensor.kind === "direction";
+}
+
+function compassPoint(degrees) {
+    return COMPASS_POINTS[((Math.floor(degrees / 22.5 + 0.5) % 16) + 16) % 16];
+}
+
+// "NNO (337°)", as chart.format_direction()
+function formatDirection(degrees) {
+    return compassPoint(degrees) + " (" + ((Math.round(degrees) % 360) + 360) % 360 + "°)";
+}
+
 function formatValue(value, sensor) {
+    if (isDirection(sensor)) {
+        return formatDirection(value);
+    }
     // decimals may be negative in the database (rounded to tens...): toFixed() only takes 0 to 100
     const text = value.toFixed(Math.min(Math.max(sensor.decimals, 0), 20));
     return (/^-0(\.0+)?$/.test(text) ? text.substring(1) : text) + (sensor.unit ? " " + sensor.unit : "");
@@ -97,6 +116,45 @@ function formatBucket(bucket, step) {
 }
 
 // ---- Scales ----
+
+// [low, high] of the values of the buckets, as chart.value_range(): from the sensor's floor and to its ceiling
+// when set (or beyond, to a value beyond them), widened to at least its min_range (a calm day is drawn nearly
+// flat): upwards from a floor, downwards from a ceiling, else around the middle (with both, the scale is fixed).
+// A flat line gets a visible scale, e.g. 0 to 1 for no rain (floor 0)
+function valueRange(buckets, sensor) {
+    const floor = typeof sensor.floor === "number" ? sensor.floor : null;
+    const ceiling = typeof sensor.ceiling === "number" ? sensor.ceiling : null;
+    let low = Infinity;
+    let high = -Infinity;
+    for (const bucket of buckets) {
+        low = Math.min(low, bucket[2]);
+        high = Math.max(high, bucket[3]);
+    }
+    if (floor !== null) {
+        low = Math.min(low, floor);
+    }
+    if (ceiling !== null) {
+        high = Math.max(high, ceiling);
+    }
+    const widened = (height) => {
+        if (floor !== null && ceiling !== null) {
+            return [low, high];
+        } else if (floor !== null) {
+            return [low, low + height];
+        } else if (ceiling !== null) {
+            return [high - height, high];
+        }
+        const middle = (low + high) / 2;
+        return [middle - height / 2, middle + height / 2];
+    };
+    if (sensor.min_range && high - low < sensor.min_range) {
+        [low, high] = widened(sensor.min_range);
+    }
+    if (high - low < 1e-9) {
+        [low, high] = widened(2 * Math.max(Math.abs(low) * 0.01, 0.5));
+    }
+    return [low, high];
+}
 
 function niceTicks(low, high, count) {
     if (high - low < 1e-9) {
@@ -183,8 +241,23 @@ function timeTicks(start, end, maxTicks) {
     return ticks;
 }
 
+// Usual time between two buckets, as chart.measure_interval(): the lower median gap, at most MAX_MEASURE_INTERVAL,
+// 0 with fewer than MIN_GAPS gaps (an outage could be it). Above the bucket duration for a sensor measured less
+// often than its buckets (e.g. a station read from the cloud every 15 min, buckets of 2 min)
+const MIN_GAPS = 3;
+const MAX_MEASURE_INTERVAL = 3600;
+
+function measureInterval(buckets) {
+    const gaps = [];
+    for (let i = 1; i < buckets.length; i++) {
+        gaps.push(buckets[i][0] - buckets[i - 1][0]);
+    }
+    gaps.sort((a, b) => a - b);
+    return gaps.length >= MIN_GAPS ? Math.min(gaps[(gaps.length - 1) >> 1], MAX_MEASURE_INTERVAL) : 0;
+}
+
 function segments(buckets, step) {
-    const threshold = Math.max(3 * step, GAP_SECONDS);
+    const threshold = Math.max(3 * Math.max(step, measureInterval(buckets)), GAP_SECONDS);
     const runs = [];
     let previous = null;
     for (const bucket of buckets) {
@@ -221,20 +294,20 @@ function render() {
         state.geometry = null;
         return;
     }
-    let low = Infinity;
-    let high = -Infinity;
-    for (const bucket of buckets) {
-        low = Math.min(low, bucket[2]);
-        high = Math.max(high, bucket[3]);
+    const direction = isDirection(data.sensor);
+    let scale;
+    if (direction) {
+        // Fixed compass scale, every 45° when there is room for the 9 labels, as chart.compass_ticks() (whose
+        // labels are 11 px: 20 px each there, 22 px here)
+        const step = plot.h >= 9 * 22 ? 45 : 90;
+        scale = {ticks: [], step};
+        for (let value = 0; value <= 360; value += step) {
+            scale.ticks.push(value);
+        }
+    } else {
+        const [low, high] = valueRange(buckets, data.sensor);
+        scale = niceTicks(low, high, Math.max(2, Math.floor(plot.h / 45)));
     }
-    // Smallest height of the scale, set per sensor (as chart.value_range): a calm day is drawn nearly flat
-    const minRange = data.sensor.min_range;
-    if (minRange && high - low < minRange) {
-        const middle = (low + high) / 2;
-        low = middle - minRange / 2;
-        high = middle + minRange / 2;
-    }
-    const scale = niceTicks(low, high, Math.max(2, Math.floor(plot.h / 45)));
     const yLow = scale.ticks[0];
     const yHigh = scale.ticks[scale.ticks.length - 1];
     const {start, end, step} = data;
@@ -245,8 +318,9 @@ function render() {
     const point = (bucket, index) => xOf(timeOf(bucket)).toFixed(1) + "," + yOf(bucket[index]).toFixed(1);
 
     const parts = [];
-    // Colour bands of the sensor, behind the grid and the curve (as chart.band_rects)
-    for (const [from, to, colour] of data.sensor.bands || []) {
+    // Colour bands of the sensor, behind the grid and the curve (as chart.band_rects); none for directions,
+    // as chart.chart_svg(): their values are not angles
+    for (const [from, to, colour] of direction ? [] : data.sensor.bands || []) {
         const bottom = from === null ? yLow : Math.max(from, yLow);
         const top = to === null ? yHigh : Math.min(to, yHigh);
         if (top > bottom) {
@@ -257,9 +331,10 @@ function render() {
     for (const value of scale.ticks) {
         const y = yOf(value).toFixed(1);
         parts.push('<line x1="' + plot.x + '" x2="' + (plot.x + plot.w) + '" y1="' + y + '" y2="' + y +
-            '" stroke="' + (value === 0 ? COLOURS.zero : COLOURS.grid) + '"/>');
+            '" stroke="' + (value === 0 && !direction ? COLOURS.zero : COLOURS.grid) + '"/>');
         parts.push('<text x="' + (plot.x - 6) + '" y="' + y + '" text-anchor="end" dominant-baseline="middle"' +
-            ' font-size="12" fill="' + COLOURS.text + '">' + formatTick(value, scale.step) + '</text>');
+            ' font-size="12" fill="' + COLOURS.text + '">' +
+            (direction ? compassPoint(value) : formatTick(value, scale.step)) + '</text>');
     }
     for (const tick of timeTicks(start, end, Math.max(3, Math.floor(plot.w / 70)))) {
         const x = xOf(tick.epoch).toFixed(1);
@@ -270,7 +345,14 @@ function render() {
     }
     parts.push('<line x1="' + plot.x + '" x2="' + (plot.x + plot.w) + '" y1="' + (plot.y + plot.h) + '" y2="' +
         (plot.y + plot.h) + '" stroke="' + COLOURS.gridMajor + '"/>');
-    for (const run of segments(buckets, step)) {
+    if (direction) {
+        // One dot per bucket, paler as the directions it averages spread out (steadiness: bucket[5], 0 to 1)
+        for (const bucket of buckets) {
+            parts.push('<circle cx="' + xOf(timeOf(bucket)).toFixed(1) + '" cy="' + yOf(bucket[1]).toFixed(1) +
+                '" r="2.5" fill="' + COLOURS.line + '" fill-opacity="' + (0.25 + 0.75 * bucket[5]).toFixed(2) + '"/>');
+        }
+    }
+    for (const run of direction ? [] : segments(buckets, step)) {
         if (step > 60) {
             // Min-max band of the measures merged in each bucket
             const band = run.map((b) => point(b, 3)).concat(run.slice().reverse().map((b) => point(b, 2)));
@@ -312,6 +394,10 @@ function renderSummary(data) {
         $("stats").textContent = "";
         return;
     }
+    if (isDirection(sensor)) {
+        renderDirectionSummary(data);
+        return;
+    }
     let min = buckets[0];
     let max = buckets[0];
     let sum = 0;
@@ -331,6 +417,26 @@ function renderSummary(data) {
         "Min <b>" + escapeHtml(formatValue(min[2], sensor)) + "</b> " + escapeHtml(formatBucket(min, data.step)),
         "Max <b>" + escapeHtml(formatValue(max[3], sensor)) + "</b> " + escapeHtml(formatBucket(max, data.step)),
         "Moyenne <b>" + escapeHtml(formatValue(sum / count, sensor)) + "</b>",
+        count + " mesures" + (data.sample ? " (une toutes les " + Math.round(data.sample / 60) + " min)" : ""),
+    ].map((text) => "<span>" + text + "</span>").join("");
+}
+
+// Directions: their mean over the period (the mean of the buckets' mean vectors, weighted by their number of
+// measures: that of all the unit vectors) and its steadiness, instead of min / max / average
+function renderDirectionSummary(data) {
+    let north = 0;
+    let east = 0;
+    let count = 0;
+    for (const bucket of data.buckets) {
+        const radians = bucket[1] * Math.PI / 180;
+        north += bucket[4] * bucket[5] * Math.cos(radians);
+        east += bucket[4] * bucket[5] * Math.sin(radians);
+        count += bucket[4];
+    }
+    const steadiness = Math.hypot(north, east) / count;
+    $("stats").innerHTML = [
+        "Direction moyenne <b>" + escapeHtml(formatDirection(Math.atan2(east, north) * 180 / Math.PI)) + "</b>",
+        "Constance <b>" + Math.round(100 * steadiness) + " %</b>",
         count + " mesures" + (data.sample ? " (une toutes les " + Math.round(data.sample / 60) + " min)" : ""),
     ].map((text) => "<span>" + text + "</span>").join("");
 }
@@ -393,7 +499,11 @@ function showCursor(x) {
     const sensor = state.data.sensor;
     let html = "<div>" + escapeHtml(formatBucket(bucket, geometry.step)) + "</div>" +
         '<div class="value">' + escapeHtml(formatValue(bucket[1], sensor)) + "</div>";
-    if (bucket[4] > 1 && bucket[3] - bucket[2] > 0) {
+    if (isDirection(sensor)) {
+        if (bucket[4] > 1) {
+            html += "<div>constance " + Math.round(100 * bucket[5]) + " %</div>";
+        }
+    } else if (bucket[4] > 1 && bucket[3] - bucket[2] > 0) {
         html += "<div>min " + escapeHtml(formatValue(bucket[2], sensor)) + " · max " +
             escapeHtml(formatValue(bucket[3], sensor)) + "</div>";
     }

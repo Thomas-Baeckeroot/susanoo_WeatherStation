@@ -5,9 +5,12 @@
 Measures of one sensor for the graph page html/graph.html, reduced to one bucket per pixel column:
     measures.json?sensor=temp_ext[&end=<epoch>][&span=<s> | &start=<epoch>][&points=<n>]
 Default: the 24 hours up to now, the sensor of highest priority. Answers in JSON:
-    {"sensor": {..., "min_range", "bands": [[from, to, colour], ...]}, "sensors": [{...}], "start", "end",
-     "step", "sample", "first", "last": [epoch, value], "buckets": [[start of bucket, average, min, max, count]]}
-"min_range" and "bands" (see chart.graph_settings()): null and [] when not set.
+    {"sensor": {..., "min_range", "bands": [[from, to, colour], ...], "kind", "floor", "ceiling"},
+     "sensors": [{...}], "start", "end", "step", "sample", "first", "last": [epoch, value],
+     "buckets": [[start of bucket, average, min, max, count]]}
+"min_range", "bands", "kind", "floor" and "ceiling" (see chart.graph_settings()): null, [] and null when not
+set. Kind "direction": buckets [start of bucket, mean direction, same, same, count, steadiness from 0 to 1]
+(chart.direction_bucket()).
 or {"error": "..."} (always with HTTP 200: CGI scripts of http.server cannot set the status).
 """
 
@@ -118,8 +121,9 @@ def measures(parameters):
         if sensor is None:
             return {"error": "Capteur inconnu : %s" % wanted, "sensors": sensors}
         name = sensor["name"]
-        min_range, bands = chart.graph_settings(curs, name)
-        sensor = dict(sensor, min_range=min_range, bands=[list(band) for band in bands])
+        settings = chart.graph_settings(curs, name)
+        sensor = dict(sensor, min_range=settings.min_range, bands=[list(band) for band in settings.bands],
+                      kind=settings.kind, floor=settings.floor, ceiling=settings.ceiling)
         curs.execute("SELECT MIN(epochtimestamp) FROM raw_measures WHERE sensor = %s", (name,))
         first = curs.fetchone()[0]
         curs.execute("SELECT epochtimestamp, measure FROM raw_measures WHERE sensor = %s"
@@ -130,7 +134,8 @@ def measures(parameters):
             if not allowed:
                 log.warning("%s %d s: busy, %d long reads already running", name, end - start, LONG_READS_AT_ONCE)
                 return {"error": BUSY, "sensors": sensors}
-            buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=sql_started + MAX_READ_SECONDS)
+            buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=sql_started + MAX_READ_SECONDS,
+                                          kind=settings.kind)
         sql_seconds = time.monotonic() - sql_started
     finally:
         conn.close()
@@ -148,7 +153,8 @@ def measures(parameters):
         "first": first,
         "last": [last[0], rounded(last[1], decimals)] if last else None,
         "buckets": [[epoch, rounded(average, decimals), rounded(low, decimals), rounded(high, decimals), count]
-                    for epoch, average, low, high, count in buckets],
+                    + [round(steadiness, 2) for steadiness in extra]
+                    for epoch, average, low, high, count, *extra in buckets],
     }
 
 

@@ -14,6 +14,7 @@ import pymysql
 import sensors_functions as func
 import subprocess
 import utils
+import weatherlink
 
 from time import sleep
 
@@ -260,6 +261,7 @@ def main():  # Expected to be called once per minute
     temp = 15  # default value for later calculation of speed of sound
     first_remote = True
     local_camera_name = None
+    weatherlink_sensors = []  # read together after the loop: one API call per station
 
     conn = None
     db_available = False
@@ -362,6 +364,10 @@ def main():  # Expected to be called once per minute
                     except Exception:
                         pass
 
+        elif sensor_type.startswith(weatherlink.TYPE_PREFIX):
+            # Measure of a Davis station read from the WeatherLink cloud: stored with its record's time below
+            weatherlink_sensors.append((sensor_name, decimals, sensor_type))
+
         else:
             log.info("Sensor '" + sensor_name + "' -> ERROR! Unable to interpret '" + str(sensor_type)
                      + "' as a sensor type! Skipped...")
@@ -373,7 +379,7 @@ def main():  # Expected to be called once per minute
                           + str(utils.epoch_now()) + "," \
                           + str(func.round_value_decimals(measure, decimals)) + ", '" \
                           + sensor_name + "')")
-        elif not sensor_type.startswith("remote:"):
+        elif not sensor_type.startswith(("remote:", weatherlink.TYPE_PREFIX)):
             log.info(f"\t=> Sensor '{sensor_name}' -> No value")
 
     # end of for-loop on each sensor
@@ -437,6 +443,18 @@ def main():  # Expected to be called once per minute
             conn.commit()
 
     failed_request.fix_previously_failed_requests(conn)
+
+    # Stations read from the WeatherLink cloud, last: a slow or unreachable internet (DNS, timeouts) never delays
+    # this minute's local measures. Commits its own rows; a failure never stops this run.
+    if weatherlink_sensors and conn is not None:
+        try:
+            weatherlink.collect(conn, weatherlink_sensors, utils.get_config(), utils.epoch_now(), SYNC_LOCKS_FOLDER)
+        except Exception as err:
+            log.exception("WeatherLink: error '{0}'".format(err))
+            try:
+                conn.rollback()
+            except Exception:
+                pass
 
     if CONSOLIDATE_VAL:
         for sensor in sensors:

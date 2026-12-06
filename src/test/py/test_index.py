@@ -15,6 +15,8 @@ import types
 import unittest
 
 PUBLIC_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "main", "py", "public_html")
+# The script imports chart.py from its own (real) directory
+sys.path.insert(0, os.path.abspath(PUBLIC_HTML))
 NOW = 1764331200  # 2025-11-28 12:00 UTC
 
 try:
@@ -26,6 +28,7 @@ except ImportError:
 SENSORS = [
     (b"temp_ext", 80, "Température <ext>", "°C", None),
     (b"pressure", 50, "Pression", "hPa", None),  # no recent value
+    (b"wind_dir", 45, "Direction du vent", "°", None),
     (b"cam1", 5, "Caméra & jardin", "picture", "cam1/2025/11-28/cam1_2025-11-28Z11-30-00.jpg"),
     # Values copied from a remote station: may hold anything
     (b"cam2", 5, "<script>alert(1)</script>", "picture", 'cam2/x" onerror="alert(1).jpg'),
@@ -34,15 +37,22 @@ SENSORS = [
 
 
 class Cursor:
+    without_migration_005 = False
+    wind_dir = 337.0
+
     def __init__(self):
         self.rows = []
 
     def execute(self, sql, params=()):
         sql % tuple(repr(param) for param in params)  # as pymysql does: a lone '%' in the SQL would fail
         if "MAX(epochtimestamp)" in sql:
-            self.rows = [(b"temp_ext", NOW - 60, 12.3)]
+            self.rows = [(b"temp_ext", NOW - 60, 12.3), (b"wind_dir", NOW - 60, Cursor.wind_dir)]
         elif sql.lstrip().startswith("SELECT  name, priority"):
             self.rows = SENSORS
+        elif sql.startswith("SELECT name FROM sensors WHERE graph_kind = %s"):
+            if Cursor.without_migration_005:
+                raise RuntimeError(1054, "Unknown column 'graph_kind' in 'where clause'")
+            self.rows = [(b"wind_dir",)] if params == ("direction",) else []
         else:
             raise AssertionError("unexpected SQL: " + sql)
 
@@ -93,6 +103,28 @@ class IndexTest(unittest.TestCase):
         self.assertIn('href="html/graph.html?sensor=temp_ext"', page)
         self.assertIn("graph.svg?sensor=temp_ext", page)
         self.assertIn("Nouvelle caméra<br/>Pas encore de photo", page)
+
+    def test_directions_as_compass_points(self):
+        self.assertIn(">NNO (337°)</td>", self.page())
+        try:
+            Cursor.without_migration_005 = True  # a station updated by 'git pull' only: values as before
+            page = self.page()
+        finally:
+            Cursor.without_migration_005 = False
+        self.assertNotIn("Exception", page)
+        self.assertIn(">337.0 °</td>", page)
+        self.assertIn("12.3 °C", page)
+
+    def test_direction_without_value(self):
+        # A NULL measure (the column allows it, e.g. copied from a remote station) does not break the page
+        try:
+            Cursor.wind_dir = None
+            page = self.page()
+        finally:
+            Cursor.wind_dir = 337.0
+        self.assertNotIn("Exception", page)
+        self.assertIn(">None °</td>", page)
+        self.assertIn("12.3 °C", page)
 
     def test_values_from_the_database_are_escaped(self):
         page = self.page()

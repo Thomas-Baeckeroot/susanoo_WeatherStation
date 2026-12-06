@@ -6,6 +6,7 @@ and their rendering as SVG. Shared by graph.svg.py (images) and measures.json.py
 Kept compatible with Python 3.7 (system python3 of the Raspberry Pis) and free of third-party modules.
 """
 
+import collections
 import datetime
 import logging
 import math
@@ -18,11 +19,17 @@ import time
 NICE_STEPS = (60, 120, 180, 300, 600, 900, 1200, 1800, 3600, 7200, 10800, 86400)
 # A line is broken between two buckets further apart than this (and 3 buckets): a sensor or a sync outage
 GAP_SECONDS = 600
+# Or 3 measures, for a sensor measured less often than its buckets (see measure_interval()), its usual time
+# between measures counted from MIN_GAPS gaps and up to MAX_MEASURE_INTERVAL: a few buckets far apart are
+# outages, not a slow sensor
+MIN_GAPS = 3
+MAX_MEASURE_INTERVAL = 3600
 # Longer periods are read in chunks: past about a month, MariaDB reads every index entry of the sensor
 # ('ref' access) instead of the time range, e.g. 9 s instead of 4.7 s for a year on a Pi 4
 CHUNK_SECONDS = 30 * 86400
 # Buckets of a day or more only use one measure per SAMPLE_SECONDS (about 10 times fewer rows to read):
-# enough for daily average, min and max. Measures are taken at any second of their minute
+# enough for daily average, min and max. Measures are taken at any second of their minute; the WeatherLink
+# cloud's records are at whole multiples of their interval (5 or 15 min): every other one is kept
 SAMPLE_SECONDS = 600
 
 # Series colours: same palette as html/graph.js
@@ -33,8 +40,24 @@ TEXT_COLOUR = "#4a5262"
 # Colours of the background bands, from the database: written into the SVG (and the page's HTML), so only CSS
 # colour syntax gets through
 COLOUR_PATTERN = re.compile(r"^(#[0-9A-Fa-f]{3,8}|[A-Za-z]{1,30}|(rgb|hsl)a?\([0-9.,% ]{1,40}\))$")
-# MariaDB errors of a database without migration 004 (graph settings): unknown column, unknown table
+# MariaDB errors of a database without migration 004, 005 or 006 (graph settings): unknown column, unknown table
 MISSING_SCHEMA_ERRORS = (1054, 1146)
+# Columns of the sensors read by graph_settings(), by migration, newest first: a database without the newest
+# ones (e.g. a station updated by 'git pull' only) reads the older ones, None for the others
+SETTINGS_COLUMNS = (
+    ("006", "s.graph_min_range, s.graph_kind, s.graph_floor, s.graph_ceiling"),
+    ("005", "s.graph_min_range, s.graph_kind, NULL, NULL"),
+    ("004", "s.graph_min_range, NULL, NULL, NULL"),
+)
+# Kind of graph (sensors.graph_kind, migration 005) of directions in degrees, clockwise from the north (e.g.
+# where the wind comes from): averaged as unit vectors, drawn as dots on a compass scale. None: a line
+DIRECTION = "direction"
+KINDS = (DIRECTION,)
+# Compass points every 22.5°, from the north (French initials: O = ouest, west), as html/graph.js
+COMPASS_POINTS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO")
+
+GraphSettings = collections.namedtuple("GraphSettings", "min_range bands kind floor ceiling")
+NO_SETTINGS = GraphSettings(None, (), None, None, None)
 
 log = logging.getLogger("chart")
 
@@ -61,8 +84,9 @@ class QueryTimeout(Exception):
     """The measures of a period could not be read before the deadline given to fetch_buckets()."""
 
 
-def fetch_buckets(curs, sensor, start, end, step, deadline=None):
+def fetch_buckets(curs, sensor, start, end, step, deadline=None, kind=None):
     """[(bucket start, average, min, max, count)] of the measures of `sensor` in [start, end), in time order.
+    `kind` DIRECTION: [(bucket start, mean direction, same, same, count, steadiness)], see direction_bucket().
 
     Buckets shorter than a day are aligned on multiples of `step` since the epoch. Buckets of whole days are
     local days, from their local midnight: see LOCAL DAYS below. Empty buckets are absent. Grouping also merges
@@ -71,12 +95,17 @@ def fetch_buckets(curs, sensor, start, end, step, deadline=None):
     session's max_statement_time only limits each query, and a period of years is hundreds of chunks."""
     sample = sampling(step)
     days = step // 86400 if step % 86400 == 0 else 0
+    direction = kind == DIRECTION
     # LOCAL DAYS: the local time of the web server, which runs on the database's host (the station's time
     # zone), summer time included. A night's minimum at 00:30 then belongs to that day, not to the previous one
     # as with UTC days (from 01:00 or 02:00 in France). The UTC offset is added before the division: integer
     # arithmetic only (converting each measure with FROM_UNIXTIME() made a year 25 % slower), with one offset
     # per query: the periods are split where the clocks change.
-    sql = ("SELECT   (epochtimestamp + %s) DIV %s AS bucket, AVG(measure), MIN(measure), MAX(measure),"
+    # Directions: the mean of their unit vectors (north, east components), the average of degrees being
+    # meaningless around the north. Their min and max too: not read
+    values = ("AVG(COS(RADIANS(measure))), AVG(SIN(RADIANS(measure))), NULL" if direction
+              else "AVG(measure), MIN(measure), MAX(measure)")
+    sql = ("SELECT   (epochtimestamp + %s) DIV %s AS bucket, " + values + ","
            "         COUNT(measure)"
            " FROM    raw_measures"
            " WHERE   sensor = %s AND epochtimestamp >= %s AND epochtimestamp < %s"
@@ -99,12 +128,12 @@ def fetch_buckets(curs, sensor, start, end, step, deadline=None):
                 if not count:
                     continue
                 first = local_midnight(int(bucket) * days) if days else int(bucket) * step
-                row = (first, float(average), float(low), float(high), int(count))
+                row = (first, float(average), float(low), None if high is None else float(high), int(count))
                 if buckets and buckets[-1][0] == first:
-                    row = merge_buckets(buckets.pop(), row)
+                    row = (merge_vectors if direction else merge_buckets)(buckets.pop(), row)
                 buckets.append(row)
         chunk_start = chunk_end
-    return buckets
+    return [direction_bucket(row) for row in buckets] if direction else buckets
 
 
 def utc_offset_ranges(start, end):
@@ -146,26 +175,74 @@ def merge_buckets(first, second):
             min(first[2], second[2]), max(first[3], second[3]), count)
 
 
-def graph_settings(curs, sensor):
-    """(min_range, bands) of the graphs of `sensor`, from bin/db_migrations/004_graph_display_settings.sql:
-    min_range, the smallest height of the value scale (None: fitted to the values); bands, the colours drawn
-    behind the curve, [(from value or None, to value or None, colour)], from the lowest.
+def merge_vectors(first, second):
+    """merge_buckets() of directions still as (start, north, east, None, count): their mean vector."""
+    count = first[4] + second[4]
+    return (first[0], (first[1] * first[4] + second[1] * second[4]) / count,
+            (first[2] * first[4] + second[2] * second[4]) / count, None, count)
 
-    Without that migration (e.g. a station updated by 'git pull' only), graphs are drawn as before: (None, [])."""
-    try:
-        curs.execute("SELECT    s.graph_min_range, b.from_value, b.to_value, b.colour"
-                     " FROM     sensors s LEFT JOIN graph_colour_bands b ON b.scale = s.graph_colour_scale"
-                     " WHERE    s.name = %s"
-                     " ORDER BY b.from_value, b.id", (sensor,))
-        rows = curs.fetchall()
-    except Exception as error:
-        if (getattr(error, "args", None) or (None,))[0] not in MISSING_SCHEMA_ERRORS:
-            raise
-        log.warning("No graph settings, migration 004 not applied? %s", error)
-        return None, []
-    min_range = number_or_none(rows[0][0]) if rows else None
+
+def direction_bucket(row):
+    """(start, mean direction, same, same, count, steadiness) of a bucket of directions read as the mean of
+    their unit vectors (start, north, east, None, count). The direction is that vector's, in [0, 360); its
+    length is the steadiness: 1 when all the directions are the same, near 0 when they spread all around (the
+    direction then means little). min = max = the direction: the min and max of angles mean nothing, and code
+    reading a scale from them stays right."""
+    first, north, east, _, count = row
+    steadiness = min(math.hypot(north, east), 1.0)
+    angle = math.degrees(math.atan2(east, north)) % 360.0 if steadiness > 1e-9 else 0.0
+    angle = 0.0 if angle >= 360.0 else angle  # -1e-15 % 360 == 360.0
+    return first, angle, angle, angle, count, steadiness
+
+
+def compass_point(degrees):
+    """The compass point of a direction: 'NNO' for 337°."""
+    return COMPASS_POINTS[int(math.floor(degrees % 360.0 / 22.5 + 0.5)) % 16]
+
+
+def format_direction(degrees):
+    """'NNO (337°)': as the index page and html/graph.js write a direction."""
+    return "%s (%d°)" % (compass_point(degrees), int(round(degrees)) % 360)
+
+
+def graph_settings(curs, sensor):
+    """GraphSettings(min_range, bands, kind, floor, ceiling) of the graphs of `sensor`, from bin/db_migrations/004
+    to 006: min_range, the smallest height of the value scale (None: fitted to the values); bands, the colours
+    drawn behind the curve, [(from value or None, to value or None, colour)], from the lowest; kind, None (a line)
+    or DIRECTION; floor and ceiling, the values at the bottom and top of the scale (None: fitted to the values),
+    see value_range().
+
+    Without these migrations (e.g. a station updated by 'git pull' only), graphs are drawn as before: the settings
+    of the missing ones are None; without 004, NO_SETTINGS."""
+    rows = error = None
+    for migration, columns in SETTINGS_COLUMNS:
+        try:
+            curs.execute("SELECT    " + columns + ", b.from_value, b.to_value, b.colour"
+                         " FROM     sensors s LEFT JOIN graph_colour_bands b ON b.scale = s.graph_colour_scale"
+                         " WHERE    s.name = %s"
+                         " ORDER BY b.from_value, b.id", (sensor,))
+            rows = curs.fetchall()
+            break
+        except Exception as caught:
+            if (getattr(caught, "args", None) or (None,))[0] not in MISSING_SCHEMA_ERRORS:
+                raise
+            error = caught
+    if error is not None:
+        log.warning("Graph settings: %s? %s", "migrations after %s not applied" % migration if rows is not None
+                    else "migration 004 not applied", error)
+    if rows is None:
+        return NO_SETTINGS
+    first = rows[0] if rows else (None,) * 4
+    min_range, kind, floor, ceiling = number_or_none(first[0]), first[1], number_or_none(first[2]), \
+        number_or_none(first[3])
+    if kind is not None and kind not in KINDS:
+        log.warning("Unknown graph kind %r of %s: drawn as a line", kind, sensor)
+        kind = None
+    if floor is not None and ceiling is not None and floor >= ceiling:
+        log.warning("Graph floor %r not below its ceiling %r for %s: both ignored", floor, ceiling, sensor)
+        floor = ceiling = None
     bands = []
-    for _, lower, upper, colour in rows:
+    for _, _, _, _, lower, upper, colour in rows:
         lower, upper = number_or_none(lower), number_or_none(upper)
         if colour is None:  # LEFT JOIN: no colour scale
             continue
@@ -173,7 +250,7 @@ def graph_settings(curs, sensor):
             log.warning("Colour band (%r, %r, %r) of %s ignored", lower, upper, colour, sensor)
             continue
         bands.append((lower, upper, colour))
-    return (min_range if min_range and min_range > 0 else None), bands
+    return GraphSettings(min_range if min_range and min_range > 0 else None, bands, kind, floor, ceiling)
 
 
 def number_or_none(value):
@@ -189,11 +266,20 @@ def bucket_time(bucket, step, start, end):
     return min(max(bucket[0] + step / 2.0, start), end)
 
 
+def measure_interval(buckets):
+    """Usual time between two buckets: the lower median one, at most MAX_MEASURE_INTERVAL; 0 with fewer than
+    MIN_GAPS gaps (too few for a usual one: an outage could be it). Above the bucket duration for a sensor
+    measured less often than its buckets, e.g. a station read from the cloud every 15 min, in buckets of 2 min."""
+    gaps = sorted(second[0] - first[0] for first, second in zip(buckets, buckets[1:]))
+    return min(gaps[(len(gaps) - 1) // 2], MAX_MEASURE_INTERVAL) if len(gaps) >= MIN_GAPS else 0
+
+
 def segments(buckets, step):
-    """Splits buckets into runs without gaps, each drawn as one line."""
+    """Splits buckets into runs without gaps, each drawn as one line. A gap: see gap_threshold(), counted in
+    measures for a sensor measured less often than its buckets (else its line would be all dots)."""
     runs = []
     previous = None
-    threshold = gap_threshold(step)
+    threshold = gap_threshold(max(step, measure_interval(buckets)))
     for bucket in buckets:
         if previous is None or bucket[0] - previous[0] > threshold:
             runs.append([])
@@ -218,18 +304,33 @@ def nice_ticks(low, high, count=5):
     return [round(k * step, 10) for k in range(first, last + 1)], step
 
 
-def value_range(buckets, min_range=None):
-    """(low, high) of the values of the buckets, widened around their middle to at least `min_range`."""
+def value_range(buckets, min_range=None, floor=None, ceiling=None):
+    """(low, high) of the values of the buckets, from `floor` and to `ceiling` when set (or beyond, to a value
+    beyond them), widened to at least `min_range`: upwards from a floor, downwards from a ceiling, else around the
+    middle (with both, the scale is fixed). A flat line gets a visible scale, e.g. 0 to 1 for no rain (floor 0)."""
     low = min(bucket[2] for bucket in buckets)
     high = max(bucket[3] for bucket in buckets)
+    if floor is not None:
+        low = min(low, floor)
+    if ceiling is not None:
+        high = max(high, ceiling)
     if min_range and high - low < min_range:
-        middle = (low + high) / 2.0
-        low, high = middle - min_range / 2.0, middle + min_range / 2.0
+        low, high = widened(low, high, min_range, floor, ceiling)
     if high - low < 1e-9:
-        # Flat line: centred, with a visible scale
-        margin = max(abs(low) * 0.01, 0.5)
-        low, high = low - margin, high + margin
+        low, high = widened(low, high, 2 * max(abs(low) * 0.01, 0.5), floor, ceiling)
     return low, high
+
+
+def widened(low, high, height, floor, ceiling):
+    """[low, high] made `height` high: upwards from a floor, downwards from a ceiling, else around its middle."""
+    if floor is not None and ceiling is not None:
+        return low, high
+    if floor is not None:
+        return low, low + height
+    if ceiling is not None:
+        return high - height, high
+    middle = (low + high) / 2.0
+    return middle - height / 2.0, middle + height / 2.0
 
 
 def band_rects(bands, left, width, y, low, high):
@@ -273,12 +374,21 @@ def no_data_svg(width, height, title=None):
     return svg_document(width, height, body, title)
 
 
-def sparkline_svg(buckets, start, end, step, width, height, title=None, min_range=None, bands=()):
+def dot_opacity(bucket):
+    """Opacity of the dot of a bucket of directions: paler as they spread out (steadiness, direction_bucket())."""
+    return 0.25 + 0.75 * bucket[5]
+
+
+def sparkline_svg(buckets, start, end, step, width, height, title=None, min_range=None, bands=(), kind=None,
+                  floor=None, ceiling=None):
     """Thumbnail of the index page: the average line over a light area, the last value marked, no text.
-    min_range and bands: see graph_settings(). Over colour bands, the line has no area: it would dull them."""
+    min_range, bands, kind, floor and ceiling: see graph_settings(). Over colour bands, the line has no area: it would dull
+    them. Directions: dots on a scale from north (bottom) to north (top), dashed lines at E, S and O."""
     if not buckets:
         return no_data_svg(width, height, title)
-    low, high = value_range(buckets, min_range)
+    if kind == DIRECTION:
+        return direction_sparkline_svg(buckets, start, end, step, width, height, title)
+    low, high = value_range(buckets, min_range, floor, ceiling)
     pad = 2.0
     span = float(end - start)
 
@@ -301,6 +411,26 @@ def sparkline_svg(buckets, start, end, step, width, height, title=None, min_rang
                          % (x(run[0]), height, points, x(run[-1]), height, FILL_COLOUR))
         parts.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="1.3"'
                      ' stroke-linejoin="round"/>' % (points, LINE_COLOUR))
+    last = buckets[-1]
+    parts.append('<circle cx="%.1f" cy="%.1f" r="1.8" fill="%s"/>' % (x(last), y(last[1]), LINE_COLOUR))
+    return svg_document(width, height, "".join(parts), title)
+
+
+def direction_sparkline_svg(buckets, start, end, step, width, height, title=None):
+    pad = 2.0
+    span = float(end - start)
+
+    def x(bucket):
+        return (bucket_time(bucket, step, start, end) - start) * width / span
+
+    def y(value):
+        return pad + (360.0 - value) * (height - 2 * pad) / 360.0
+
+    parts = ['<line x1="0" x2="%d" y1="%.1f" y2="%.1f" stroke="%s" stroke-width="0.8" stroke-dasharray="2,2"/>'
+             % (width, y(value), y(value), GRID_COLOUR) for value in (90, 180, 270)]
+    for bucket in buckets[:-1]:
+        parts.append('<circle cx="%.1f" cy="%.1f" r="1.2" fill="%s" fill-opacity="%.2f"/>'
+                     % (x(bucket), y(bucket[1]), LINE_COLOUR, dot_opacity(bucket)))
     last = buckets[-1]
     parts.append('<circle cx="%.1f" cy="%.1f" r="1.8" fill="%s"/>' % (x(last), y(last[1]), LINE_COLOUR))
     return svg_document(width, height, "".join(parts), title)
@@ -334,14 +464,27 @@ def time_ticks(start, end, max_ticks):
     return ticks
 
 
-def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min_range=None, bands=()):
-    """Graph with axes: min-max band, average line, value and time scales (local time).
-    min_range and bands: see graph_settings()."""
+def compass_ticks(plot_height):
+    """Values of the scale of directions: every 45° when there is room for their labels (9 labels of 11 px, 20 px
+    each), else every 90°."""
+    return list(range(0, 361, 45 if plot_height >= 9 * 20 else 90))
+
+
+def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min_range=None, bands=(), kind=None,
+              floor=None, ceiling=None):
+    """Graph with axes: min-max band, average line, value and time scales (local time), ending on round values.
+    min_range, bands, kind, floor and ceiling: see graph_settings(). Directions: one dot per bucket (see dot_opacity()) on a
+    compass scale, without band nor unit."""
     if not buckets:
         return no_data_svg(width, height, title)
+    direction = kind == DIRECTION
     left, right, top, bottom = 46, 10, 8, 20
     plot_width, plot_height = width - left - right, height - top - bottom
-    y_ticks, y_step = nice_ticks(*value_range(buckets, min_range), count=max(2, plot_height // 40))
+    if direction:
+        y_ticks, bands, unit = compass_ticks(plot_height), (), ""
+    else:
+        y_ticks, y_step = nice_ticks(*value_range(buckets, min_range, floor, ceiling),
+                                     count=max(2, plot_height // 40))
     low, high = y_ticks[0], y_ticks[-1]
     span = float(end - start)
 
@@ -360,7 +503,8 @@ def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min
         parts.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" stroke="%s" stroke-width="1"/>'
                      % (left, left + plot_width, y(value), y(value), GRID_COLOUR))
         parts.append('<text x="%d" y="%.1f" text-anchor="end" dominant-baseline="middle" font-size="11"'
-                     ' fill="%s">%s</text>' % (left - 4, y(value), TEXT_COLOUR, format_number(value, y_step)))
+                     ' fill="%s">%s</text>' % (left - 4, y(value), TEXT_COLOUR,
+                                              compass_point(value) if direction else format_number(value, y_step)))
     for epoch, label in time_ticks(start, end, max(2, plot_width // 60)):
         parts.append('<line x1="%.1f" x2="%.1f" y1="%d" y2="%d" stroke="%s" stroke-width="1"/>'
                      % (x_of(epoch), x_of(epoch), top, top + plot_height, GRID_COLOUR))
@@ -369,6 +513,11 @@ def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min
     if unit:
         # Bottom left corner, the only place free of value and time labels
         parts.append('<text x="4" y="%d" font-size="11" fill="%s">%s</text>' % (height - 5, TEXT_COLOUR, escape(unit)))
+    if direction:
+        for bucket in buckets:
+            parts.append('<circle cx="%.1f" cy="%.1f" r="2.2" fill="%s" fill-opacity="%.2f"/>'
+                         % (x(bucket), y(bucket[1]), LINE_COLOUR, dot_opacity(bucket)))
+        return svg_document(width, height, "".join(parts), title)
     for run in segments(buckets, step):
         band = " ".join("%.1f,%.1f" % (x(b), y(b[3])) for b in run) + " " + \
                " ".join("%.1f,%.1f" % (x(b), y(b[2])) for b in reversed(run))

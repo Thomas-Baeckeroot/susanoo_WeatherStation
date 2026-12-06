@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import cgi
+import chart
 import db_module
 from html import escape as escape_html  # not "import html": this script builds its page in a variable "html"
 import locale
@@ -87,6 +88,16 @@ try:
     #     LEFT JOIN raw_measures ON sensors.name = raw_measures.sensor
     #     AND epochtimestamp = ( SELECT  MAX(epochtimestamp)  FROM    raw_measures  WHERE   sensor = sensors.name );
     sensors = curs.fetchall()
+    # Sensors of directions (migration 005): their value is written as a compass point. Without that migration,
+    # values are written as before
+    try:
+        curs.execute("SELECT name FROM sensors WHERE graph_kind = %s", (chart.DIRECTION,))
+        directions = {row[0].decode("ascii") for row in curs.fetchall()}
+    except Exception as error:
+        if (getattr(error, "args", None) or (None,))[0] not in chart.MISSING_SCHEMA_ERRORS:
+            raise
+        log.warning("No graph kinds, migration 005 not applied? %s", error)
+        directions = set()
     oldest_date = -1
     sensor_list =\
         "<table style=\"border: .15em solid black; border-collapse: collapse; background-color: white;\">\n" \
@@ -141,7 +152,8 @@ try:
                 sensor_list =\
                     sensor_list + \
                     "</td>\n\t<td style=\"text-align: center;" + \
-                    style_value + "\">" + str(value) + " " + escape_html(unit or "") + "</td>\n" + \
+                    style_value + "\">" + (chart.format_direction(value) if sensor_name in directions and value is not None else
+                                            str(value) + " " + escape_html(unit or "")) + "</td>\n" + \
                     "\t<td style=\"text-align: center;font-size: x-small;\">" + \
                     date_str + \
                     "</td>\n\t<td style=\"text-align: center;\">" + \
