@@ -565,6 +565,8 @@ class FakeCursor:
                 "pressure": [(20,) + (None,) * 6],
                 "wind_dir": [(None, "direction") + (None,) * 5]}
 
+    failing_sensor = None  # its measures cannot be read (e.g. a query cut by max_statement_time)
+
     def __init__(self, log):
         self.log = log
         self.rows = []
@@ -575,6 +577,8 @@ class FakeCursor:
         self.log.append((sql, params))
         if sql.startswith("SET SESSION"):
             self.rows = []
+        elif sql.startswith("SELECT name FROM sensors WHERE name IN"):  # thumbnails.json
+            self.rows = [(s[0],) for s in self.SENSORS if s[0].decode() in params]
         elif sql.startswith("SELECT name, sensor_label"):
             self.rows = self.SENSORS
         elif sql.startswith("SELECT sensor_label, unit FROM sensors"):
@@ -585,6 +589,8 @@ class FakeCursor:
             self.rows = [(1500000000,)]
         elif sql.startswith("SELECT epochtimestamp, measure"):
             self.rows = [(1764000000, 12.345678)]
+        elif "DIV" in sql and params[2] == self.failing_sensor:
+            raise RuntimeError(1969, "Query execution was interrupted (max_statement_time exceeded)")
         elif "DIV" in sql and "RADIANS" in sql:  # directions: north, east components of their mean vector
             offset, step, _, start, end = params
             self.rows = [((epoch + offset) // step, -0.6, -0.6, None, 4) for epoch in range(start, end, step)]
@@ -647,6 +653,61 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertEqual(20, data["sensor"]["min_range"])
         self.assertEqual([], data["sensor"]["bands"])
         self.assertIsNone(data["sensor"]["kind"])
+
+    def test_thumbnails_json(self):
+        # The thumbnails of the home page in one request: graph.svg's SVG, for the known sensors only
+        head, body = self.run_script("thumbnails.json", "sensors=temp_ext,wind_dir%2Cnope,bad'name,temp_ext"
+                                                        "&end=1764086399&width=150&height=40")
+        self.assertIn("Content-Type: application/json", head)
+        self.assertIn("max-age=300", head)  # an unknown sensor is not a missing thumbnail
+        data = json.loads(body)
+        self.assertEqual((1764086399, 150, 40), (data["end"], data["width"], data["height"]))
+        self.assertEqual(["temp_ext", "wind_dir"], sorted(data["svg"]))
+        line = parse_svg(data["svg"]["temp_ext"])
+        self.assertEqual(("150", "40"), (line.get("width"), line.get("height")))
+        self.assertIsNotNone(line.find(SVG + "polyline"))
+        self.assertIsNone(line.find(SVG + "title"))  # the tile's own title (time of the measure) shows
+        self.assertEqual(["#ddf2d6"], [r.get("fill") for r in line.iter(SVG + "rect")])  # bands: 7 to 17 °C
+        self.assertTrue(list(parse_svg(data["svg"]["wind_dir"]).iter(SVG + "circle")))  # directions: dots
+        names = [params for sql, params in self.queries if "WHERE name IN" in sql]
+        self.assertEqual([("temp_ext", "wind_dir", "nope")], names)  # one query for the labels, valid names only
+        head, body = self.run_script("thumbnails.json", "sensors=pressure&end=1764086399")
+        self.assertIn("max-age=300", head)
+        self.assertEqual(["pressure"], list(json.loads(body)["svg"]))
+
+    def test_thumbnails_json_without_one_sensor(self):
+        # A query cut by max_statement_time on one sensor: the others still get their thumbnail
+        try:
+            FakeCursor.failing_sensor = "pressure"
+            head, body = self.run_script("thumbnails.json", "sensors=temp_ext,pressure,wind_dir&end=1764086399")
+        finally:
+            FakeCursor.failing_sensor = None
+        self.assertEqual(["temp_ext", "wind_dir"], sorted(json.loads(body)["svg"]))
+        self.assertIn("no-store", head)
+
+    def test_thumbnails_json_deadline(self):
+        spec = importlib.util.spec_from_file_location("thumbnails_json", os.path.join(PUBLIC_HTML,
+                                                                                      "thumbnails.json.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        # Near the deadline: the session's queries are cut at it
+        svgs, known = module.thumbnails(FakeCursor(self.queries), ["temp_ext", "pressure"], 1764086400, 100, 40,
+                                        time.monotonic() + 5)
+        self.assertEqual(2, known)
+        self.assertEqual(["pressure", "temp_ext"], sorted(svgs))
+        limits = [params[0] for sql, params in self.queries if sql.startswith("SET SESSION max_statement_time")]
+        self.assertEqual(1, len(limits))
+        self.assertTrue(4 <= limits[0] <= 5, limits)
+        # Past it: no query, no thumbnail
+        del self.queries[:]
+        self.assertEqual(({}, 1), module.thumbnails(FakeCursor(self.queries), ["temp_ext"], 1764086400, 100, 40,
+                                                    time.monotonic() + 0.5))
+        self.assertFalse([sql for sql, params in self.queries if "DIV" in sql])
+
+    def test_thumbnails_json_without_sensors(self):
+        head, body = self.run_script("thumbnails.json", "")
+        self.assertEqual({}, json.loads(body)["svg"])
+        self.assertFalse([sql for sql, params in self.queries if "WHERE name IN" in sql])
 
     def test_measures_json_directions(self):
         data = json.loads(self.run_script("measures.json", "sensor=wind_dir&end=1764086400&span=86400&points=96")[1])

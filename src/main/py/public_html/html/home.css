@@ -1,0 +1,355 @@
+/* Home page (index.html.py): written into the page, no extra request. Colours as html/graph.html */
+:root {
+    --line: #1f5fa8;
+    --text: #1d2330;
+    --muted: #5b6475;
+    --border: #7f8ba3;
+    --card: #ffffff;
+    --button: #f2f4f8;
+    --stale: #b04000;
+}
+* {
+    box-sizing: border-box;
+}
+body {
+    margin: 0;
+    background-color: lightsteelblue;
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.page {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 10px 14px 24px;
+}
+header.top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 16px;
+    margin-bottom: 10px;
+}
+header.top h1 {
+    font-size: 1.3em;
+    margin: 0;
+}
+.updated {
+    color: var(--muted);
+}
+.updated.stale {
+    color: var(--stale);
+}
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.button, button {
+    font: inherit;
+    font-size: 0.95em;
+    padding: 6px 10px;
+    border: 1px solid #9aa3b5;
+    border-radius: 6px;
+    background: var(--button);
+    color: var(--text);
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-block;
+}
+.button.busy {
+    color: #a0a6b2;
+    pointer-events: none;
+}
+/* Blocks: the groups of sensors and the photos, reordered in CSS by the visitor's choices (see html/home.js) */
+/* Side by side when they fit (a small group does not take a whole row), the photos on a row of their own */
+#blocks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px 22px;
+}
+.block {
+    order: 1000;
+    flex: 0 1 auto;
+    min-width: 0;
+}
+.block[data-block="_photos"] {
+    flex-basis: 100%;
+}
+.block h2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 6px;
+    font-size: 1.05em;
+}
+.block h2 .toggle {
+    border: none;
+    background: none;
+    padding: 2px 0;
+    font-weight: 600;
+    font-size: 1em;
+}
+.block h2 .toggle::before {
+    content: "▾ ";
+    display: inline-block;
+    width: 1.1em;
+}
+.block.collapsed h2 .toggle::before {
+    content: "▸ ";
+}
+/* Number of sensors of a folded group */
+.block .count {
+    display: none;
+    color: var(--muted);
+    font-weight: normal;
+    font-size: 0.85em;
+}
+.block.collapsed .count {
+    display: inline;
+}
+.block.collapsed .content {
+    display: none;
+}
+.tiles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.tile {
+    order: 1000;
+    flex: 0 0 9.6em;
+    position: relative;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    min-width: 0;
+}
+.tile-link {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 7px 9px 6px;
+    color: inherit;
+    text-decoration: none;
+}
+.tile-link:hover {
+    background: #f6f8fc;
+    border-radius: 8px;
+}
+.tile .label {
+    font-size: 0.82em;
+    line-height: 1.2;
+    min-height: 2.4em;  /* two lines: the values of a row aligned */
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+.tile .value {
+    margin-top: 2px;
+    font-size: 1.35em;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.tile.major .value {
+    font-size: 1.6em;
+    font-weight: 700;
+}
+.tile.minor .value {
+    font-weight: normal;
+    color: var(--muted);
+}
+.tile .unit {
+    font-size: 0.62em;
+    font-weight: normal;
+    color: var(--muted);
+}
+.tile .when {
+    font-size: 0.75em;
+    color: var(--stale);
+}
+.tile.empty .value {
+    color: #a0a6b2;
+}
+.spark {
+    margin-top: auto;
+    padding-top: 4px;
+    height: 44px;
+}
+.spark svg, .spark img {
+    display: block;
+    width: 100%;
+    height: 40px;
+}
+/* Photos of any size side by side (chosen by the visitor: see BOOT_SCRIPT of index.html.py), medium by default */
+.photos {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+}
+/* Phones: two tiles per row, the whole width */
+@media (max-width: 480px) {
+    .block {
+        flex-basis: 100%;
+    }
+    .tile {
+        flex-basis: calc(50% - 4px);
+    }
+}
+.photo {
+    order: 1000;
+    flex: 1 1 22em;
+    max-width: 30em;
+    min-width: 0;
+    position: relative;
+    margin: 0;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+}
+.photo img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    background-color: lightgray;
+}
+.photo figcaption {
+    padding: 4px 8px;
+    font-size: 0.9em;
+    color: var(--muted);
+}
+.photo .none {
+    padding: 2em 1em;
+    text-align: center;
+    color: var(--muted);
+}
+.error {
+    background: #fde0bd;
+    border: 1px solid var(--stale);
+    border-radius: 8px;
+    padding: 10px;
+}
+/* Spinner behind pictures until they are loaded */
+img.loading {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='none' stroke='%23eee' stroke-width='3' stroke-dasharray='42 15'%3E%3CanimateTransform attributeName='transform' type='rotate' from='0 12 12' to='360 12 12' dur='1s' repeatCount='indefinite'/%3E%3C/circle%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 1.5em 1.5em;
+}
+/* Customisation (button "Personnaliser"): tools on the blocks and tiles, hidden tiles shown faded */
+.tools {
+    display: none;
+}
+.editing .tools {
+    display: flex;
+    gap: 4px;
+}
+.editing .tools button {
+    padding: 2px 7px;
+    font-size: 0.85em;
+}
+.editing .tile .tools {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    right: 3px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.editing .photo .tools {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.editing .photo {
+    outline: 2px dashed #9aa3b5;
+    outline-offset: 1px;
+}
+.editing .photo a {
+    pointer-events: none;
+}
+.editing .tools .photo-size, .editing .tools .photo-own-size {
+    font-size: 0.85em;
+}
+.editing .tools .group-select {
+    width: 100%;
+    font-size: 0.8em;
+}
+.editing .tile {
+    outline: 2px dashed #9aa3b5;
+    outline-offset: 1px;
+}
+.editing .tile-link {
+    pointer-events: none;
+    padding-top: 58px;
+}
+.editing .tile.hidden {
+    opacity: 0.45;
+}
+.edit-bar {
+    display: none;
+}
+.editing .edit-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    background: #fff8d6;
+    border: 1px solid #d8c56a;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+}
+.edit-bar .create {
+    display: inline-flex;
+    gap: 6px;
+}
+.editing input[type="text"] {
+    font: inherit;
+    font-size: 0.95em;
+    padding: 4px 8px;
+    border: 1px solid #9aa3b5;
+    border-radius: 6px;
+}
+.editing .group-name {
+    font-weight: 600;
+    width: 10em;
+}
+/* Groups of the visitor: named in an input while customising */
+.editing .block.custom h2 .toggle {
+    display: none;
+}
+/* A group left without tiles (moved to others), or with hidden ones only: shown while customising */
+.block.empty, .block.all-hidden {
+    display: none;
+}
+.editing .block.empty, .editing .block.all-hidden {
+    display: block;
+}
+.empty-hint {
+    display: none;
+    margin: 0;
+    padding: 10px;
+    max-width: 22em;
+    border: 1px dashed #9aa3b5;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 0.9em;
+}
+.editing .block.empty .empty-hint {
+    display: block;
+}
+/* Tiles moved between groups by the visitor: the blocks hidden until html/home.js has moved them (1 s at most) */
+.arranging #blocks {
+    visibility: hidden;
+}
+[hidden] {
+    display: none !important;
+}
