@@ -4,7 +4,7 @@
 -- collector user, from the repository; in a subshell: db_config.sh exits on error and removes its temporary
 -- credentials file when its shell ends (Synology: /usr/local/mariadb10/bin/mysql):
 --   ( . bin/db_config.sh && mysql --defaults-extra-file="$DB_CREDENTIALS" "$DBNAME" < bin/db_weatherlink_sensors_example.sql )
--- Re-runnable: existing rows are kept (INSERT IGNORE), graph settings only set when empty.
+-- Re-runnable: existing rows are kept (INSERT IGNORE), graph settings and colour scales only set when empty.
 -- Each sensor_type is 'weatherlink:<station>:<field>[@<lsid>]', <field> being a field of the station's current
 -- conditions (https://weatherlink.github.io/v2-api/, /current/{station-id}); values are converted to °C, hPa,
 -- km/h and mm. Names: VARBINARY(8) on the Raspberry Pis. Priority (index page): above 70 bold, below 35 grey,
@@ -40,3 +40,12 @@ UPDATE sensors SET graph_kind = 'direction' WHERE name = 'dv_wdir' AND graph_kin
 UPDATE sensors SET graph_floor = 0
     WHERE name IN ('dv_solar', 'dv_wind', 'dv_gust', 'dv_rain', 'dv_uv', 'dv_batt', 'dv_rrate') AND graph_floor IS NULL;
 UPDATE sensors SET graph_ceiling = 100 WHERE name = 'dv_batt' AND graph_ceiling IS NULL;
+-- Colours of a battery's charge (scale 'battery', for any battery sensor): pale red below 20 %, pale yellow from
+-- 80 % (a lithium battery lasts longer between them). Only when absent: a re-run never undoes a change
+INSERT INTO graph_colour_bands (scale, from_value, to_value, colour)
+    SELECT scale, from_value, to_value, colour FROM (
+                  SELECT 'battery' AS scale, NULL AS from_value, 20 AS to_value, '#f9cbc7' AS colour  -- red
+        UNION ALL SELECT 'battery', 80, NULL, '#fcf4c2'                                                  -- yellow
+    ) AS defaults
+    WHERE NOT EXISTS (SELECT 1 FROM graph_colour_bands WHERE scale = 'battery');
+UPDATE sensors SET graph_colour_scale = 'battery' WHERE name = 'dv_batt' AND graph_colour_scale IS NULL;
