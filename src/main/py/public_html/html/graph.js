@@ -318,8 +318,9 @@ function render() {
     const point = (bucket, index) => xOf(timeOf(bucket)).toFixed(1) + "," + yOf(bucket[index]).toFixed(1);
 
     const parts = [];
-    // Colour bands of the sensor, behind the grid and the curve (as chart.band_rects)
-    for (const [from, to, colour] of data.sensor.bands || []) {
+    // Colour bands of the sensor, behind the grid and the curve (as chart.band_rects); none for directions,
+    // as chart.chart_svg(): their values are not angles
+    for (const [from, to, colour] of direction ? [] : data.sensor.bands || []) {
         const bottom = from === null ? yLow : Math.max(from, yLow);
         const top = to === null ? yHigh : Math.min(to, yHigh);
         if (top > bottom) {

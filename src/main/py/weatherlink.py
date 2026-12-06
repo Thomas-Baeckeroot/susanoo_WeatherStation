@@ -19,10 +19,11 @@ one stored for that sensor is skipped, so polling more often than the station re
 
 When to call the API (next_due(), kept per station in a small state file next to its lock): at most once per
 collector run, from record_interval after the oldest record used by the station's sensors (their records may
-have different times), then every run until the new record is published; when the station has been silent
-for more than two intervals (console offline), or after a failed call, only once per interval. With a Basic
-(free) subscription the station has one record per 15 minutes and the API keeps no history: a record missed
-while the master or the internet is down is lost.
+have different times; records more than two intervals old, e.g. of a transmitter offline, left out), then
+every run until the new record is published; when the station has been silent for more than two intervals
+(console offline), every half interval (a record is never missed when it comes back); after a failed call,
+5 minutes later at most. With a Basic (free) subscription the station has one record per 15 minutes and the
+API keeps no history: a record missed while the master or the internet is down is lost.
 """
 
 import contextlib
@@ -156,16 +157,16 @@ def extract(current, field, lsid=None):
 
 
 def next_due(record_times, now, interval):
-    """Time of the next API call after one at `now` whose answer had these record times for the station's
-    fields: interval after the oldest one (the next record may then exist), so a record of a sensor recording
-    at another time is not missed. Every run until it is published, but once per interval when the station
-    has been silent for more than two intervals (console offline) or reports none of the fields."""
-    if not record_times:
-        return now + interval
-    oldest = min(record_times)
-    if now - oldest > 2 * interval:
-        return now + interval
-    return oldest + interval
+    """Time of the next API call after one at `now` whose answer had these times for the records used by the
+    station's sensors: interval after the oldest one (the next record may then exist), so a record of a sensor
+    recording at another time is not missed; every run until it is published. Records more than two intervals
+    old (e.g. a transmitter offline) do not hold the others back. When all are (console offline) or there is
+    none (no field reported): every half interval, so that calls, a minute late at worst (cron), never let a
+    record go by unseen when the station comes back."""
+    current = [ts for ts in record_times if now - ts <= 2 * interval]
+    if not current:
+        return now + interval // 2
+    return min(current) + interval
 
 
 def read_due(state_path):
@@ -230,12 +231,12 @@ def collect_station(conn, station, sensors, config, now, locks_folder, opener=ur
         last = last_epochs(curs, [name for (name, decimals, field, lsid) in sensors])
         rows, record_times = [], []
         for (name, decimals, field, lsid) in sensors:
-            record_times.extend(ts for (ts, value) in records_with(current, field, lsid))
             found = extract(current, field, lsid)
             if found is None:
                 log.info("\tWeatherLink '{0}': no value for '{1}'".format(name, field))
                 continue
             ts, value = found
+            record_times.append(ts)  # only the records used: not a null field nor another transmitter's
             if last[name] is not None and ts <= last[name]:
                 continue  # record already stored
             rows.append((ts, round_value(value, decimals), name))

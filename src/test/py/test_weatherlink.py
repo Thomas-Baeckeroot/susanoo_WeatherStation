@@ -56,6 +56,14 @@ class FakeResponse(io.BytesIO):
         self.close()
 
 
+def at(current, ts):
+    """A copy of the answer `current` with all its records at `ts`."""
+    copy = json.loads(json.dumps(current))
+    for sensor in copy["sensors"]:
+        sensor["data"][0]["ts"] = ts
+    return copy
+
+
 class FakeOpener:
     """Stands for urllib.request.urlopen: records the requests, answers `answers` in turn (dict or exception)."""
 
@@ -195,10 +203,12 @@ class NextDueTest(unittest.TestCase):
     def test_interval_after_the_oldest_record_used(self):
         self.assertEqual(weatherlink.next_due([TS, TS + 600], TS + 700, 900), TS + 900)
         self.assertEqual(weatherlink.next_due([TS], TS + 960, 900), TS + 900)  # not published yet: next run
+        # A record more than 2 intervals old (e.g. a transmitter offline) does not hold the others back
+        self.assertEqual(weatherlink.next_due([TS - 3600, TS], TS + 120, 900), TS + 900)
 
-    def test_silent_station_or_no_field_once_per_interval(self):
-        self.assertEqual(weatherlink.next_due([TS], TS + 1900, 900), TS + 2800)
-        self.assertEqual(weatherlink.next_due([], TS, 900), TS + 900)
+    def test_silent_station_or_no_field_every_half_interval(self):
+        self.assertEqual(weatherlink.next_due([TS], TS + 1900, 900), TS + 2350)
+        self.assertEqual(weatherlink.next_due([], TS, 900), TS + 450)
 
     def test_state_file(self):
         path = os.path.join(tempfile.mkdtemp(), "weatherlink_davis.json")
@@ -271,21 +281,31 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(len(opener.requests), 2)
         self.assertEqual(len(conn.rows), 5)
 
-        newer = json.loads(json.dumps(CURRENT))
-        for sensor in newer["sensors"]:
-            sensor["data"][0]["ts"] = TS + 900
-        opener.answers = [newer]
+        opener.answers = [at(CURRENT, TS + 900)]
         self.assertEqual(self.collect(conn, opener, TS + 1020)[0], 5)
         self.assertEqual(len(conn.rows), 10)
 
-    def test_silent_station_called_once_per_interval(self):
+    def test_silent_station_called_every_half_interval(self):
         conn, opener = FakeConn(), FakeOpener(CURRENT)
         self.assertEqual(self.collect(conn, opener, TS + 120)[0], 5)
         self.assertEqual(self.collect(conn, opener, TS + 1900)[0], 0)  # console offline: same record
         self.assertEqual(self.collect(conn, opener, TS + 1960)[0], 0)
         self.assertEqual(len(opener.requests), 2)
-        self.collect(conn, opener, TS + 2800)
+        self.assertEqual(self.collect(conn, opener, TS + 2350)[0], 0)
         self.assertEqual(len(opener.requests), 3)
+        # Back online: its first record is stored by the next call
+        opener.answers = [at(CURRENT, TS + 2700)]
+        self.assertEqual(self.collect(conn, opener, TS + 2800)[0], 5)
+
+    def test_offline_transmitter_does_not_slow_the_calls(self):
+        # A second transmitter, offline for 2 hours, still in the answer: only the records used set the next call
+        stale = json.loads(json.dumps(CURRENT))
+        stale["sensors"].append({"lsid": 9, "data": [{"ts": TS - 7200, "temp": 40.0,
+                                                      "wind_speed_avg_last_10_min": None}]})
+        conn, opener = FakeConn(), FakeOpener(stale)
+        self.assertEqual(self.collect(conn, opener, TS + 120)[0], 5)
+        self.collect(conn, opener, TS + 900)
+        self.assertEqual(len(opener.requests), 2)
 
     def test_api_failure_is_logged_rolled_back_and_retried_later(self):
         conn = FakeConn()
