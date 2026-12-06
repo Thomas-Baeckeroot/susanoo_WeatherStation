@@ -117,6 +117,45 @@ function formatBucket(bucket, step) {
 
 // ---- Scales ----
 
+// [low, high] of the values of the buckets, as chart.value_range(): from the sensor's floor and to its ceiling
+// when set (or beyond, to a value beyond them), widened to at least its min_range (a calm day is drawn nearly
+// flat): upwards from a floor, downwards from a ceiling, else around the middle (with both, the scale is fixed).
+// A flat line gets a visible scale, e.g. 0 to 1 for no rain (floor 0)
+function valueRange(buckets, sensor) {
+    const floor = typeof sensor.floor === "number" ? sensor.floor : null;
+    const ceiling = typeof sensor.ceiling === "number" ? sensor.ceiling : null;
+    let low = Infinity;
+    let high = -Infinity;
+    for (const bucket of buckets) {
+        low = Math.min(low, bucket[2]);
+        high = Math.max(high, bucket[3]);
+    }
+    if (floor !== null) {
+        low = Math.min(low, floor);
+    }
+    if (ceiling !== null) {
+        high = Math.max(high, ceiling);
+    }
+    const widened = (height) => {
+        if (floor !== null && ceiling !== null) {
+            return [low, high];
+        } else if (floor !== null) {
+            return [low, low + height];
+        } else if (ceiling !== null) {
+            return [high - height, high];
+        }
+        const middle = (low + high) / 2;
+        return [middle - height / 2, middle + height / 2];
+    };
+    if (sensor.min_range && high - low < sensor.min_range) {
+        [low, high] = widened(sensor.min_range);
+    }
+    if (high - low < 1e-9) {
+        [low, high] = widened(2 * Math.max(Math.abs(low) * 0.01, 0.5));
+    }
+    return [low, high];
+}
+
 function niceTicks(low, high, count) {
     if (high - low < 1e-9) {
         const margin = Math.max(Math.abs(low) * 0.01, 0.5);
@@ -266,19 +305,7 @@ function render() {
             scale.ticks.push(value);
         }
     } else {
-        let low = Infinity;
-        let high = -Infinity;
-        for (const bucket of buckets) {
-            low = Math.min(low, bucket[2]);
-            high = Math.max(high, bucket[3]);
-        }
-        // Smallest height of the scale, set per sensor (as chart.value_range): a calm day is drawn nearly flat
-        const minRange = data.sensor.min_range;
-        if (minRange && high - low < minRange) {
-            const middle = (low + high) / 2;
-            low = middle - minRange / 2;
-            high = middle + minRange / 2;
-        }
+        const [low, high] = valueRange(buckets, data.sensor);
         scale = niceTicks(low, high, Math.max(2, Math.floor(plot.h / 45)));
     }
     const yLow = scale.ticks[0];

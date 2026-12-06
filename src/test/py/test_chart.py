@@ -159,30 +159,41 @@ class GraphSettingsTest(unittest.TestCase):
         return Cursor()
 
     def test_min_range_and_bands_from_the_lowest(self):
-        rows = [(10, None, lower, upper, colour) for lower, upper, colour in self.BANDS]
-        self.assertEqual((10.0, self.BANDS, None), chart.graph_settings(self.cursor(rows), "temp_ext"))
+        rows = [(10, None, None, None, lower, upper, colour) for lower, upper, colour in self.BANDS]
+        self.assertEqual((10.0, self.BANDS, None, None, None), chart.graph_settings(self.cursor(rows), "temp_ext"))
 
     def test_sensor_without_settings(self):
         # LEFT JOIN: one row of NULLs for a sensor without colour scale; no row for an unknown sensor
-        self.assertEqual((20.0, [], None), chart.graph_settings(self.cursor([(20, None, None, None, None)]), "pressure"))
-        self.assertEqual((None, [], None), chart.graph_settings(self.cursor([(None,) * 5]), "lum_ext"))
-        self.assertEqual((None, [], None), chart.graph_settings(self.cursor([]), "nope"))
-        self.assertEqual((None, [], None), chart.graph_settings(self.cursor([(0, None, None, None, None)]), "x"))
-        self.assertEqual((None, [], None), chart.graph_settings(self.cursor([(-5, None, None, None, None)]), "x"))
+        none = (None, [], None, None, None)
+        self.assertEqual((20.0, [], None, None, None),
+                         chart.graph_settings(self.cursor([(20,) + (None,) * 6]), "pressure"))
+        self.assertEqual(none, chart.graph_settings(self.cursor([(None,) * 7]), "lum_ext"))
+        self.assertEqual(none, chart.graph_settings(self.cursor([]), "nope"))
+        self.assertEqual(none, chart.graph_settings(self.cursor([(0,) + (None,) * 6]), "x"))
+        self.assertEqual(none, chart.graph_settings(self.cursor([(-5,) + (None,) * 6]), "x"))
 
     def test_kind(self):
-        settings = chart.graph_settings(self.cursor([(None, "direction", None, None, None)]), "wind_dir")
+        settings = chart.graph_settings(self.cursor([(None, "direction") + (None,) * 5]), "wind_dir")
         self.assertEqual(chart.DIRECTION, settings.kind)
         # An unknown kind (e.g. a typo, or one of a newer version): a line
-        self.assertIsNone(chart.graph_settings(self.cursor([(None, "rose", None, None, None)]), "x").kind)
+        self.assertIsNone(chart.graph_settings(self.cursor([(None, "rose") + (None,) * 5]), "x").kind)
+
+    def test_floor_and_ceiling(self):
+        settings = chart.graph_settings(self.cursor([(None, None, 0, 100, None, None, None)]), "dv_batt")
+        self.assertEqual((0.0, 100.0), (settings.floor, settings.ceiling))
+        settings = chart.graph_settings(self.cursor([(5, None, 0, None, None, None, None)]), "dv_rain")
+        self.assertEqual((5.0, 0.0, None), (settings.min_range, settings.floor, settings.ceiling))
+        # A floor not below its ceiling (a typo): both ignored
+        settings = chart.graph_settings(self.cursor([(None, None, 100, 0, None, None, None)]), "x")
+        self.assertEqual((None, None), (settings.floor, settings.ceiling))
 
     def test_invalid_bands_ignored(self):
         # The colour is written into the SVG and the page: only CSS colour syntax
-        rows = [(None, None, None, 0, 'red" onload="alert(1)'), (None, None, 0, 10, "url(javascript:x)"),
-                (None, None, 30, 20, "red"), (None, None, 10, 20, "rgba(255, 0, 0, 0.2)"),
-                (None, None, 20, None, "LightYellow"), (None, None, None, None, "#abc")]
+        rows = [(None,) * 4 + band for band in [
+            (None, 0, 'red" onload="alert(1)'), (0, 10, "url(javascript:x)"), (30, 20, "red"),
+            (10, 20, "rgba(255, 0, 0, 0.2)"), (20, None, "LightYellow"), (None, None, "#abc")]]
         self.assertEqual((None, [(10.0, 20.0, "rgba(255, 0, 0, 0.2)"), (20.0, None, "LightYellow"),
-                                 (None, None, "#abc")], None),
+                                 (None, None, "#abc")], None, None, None),
                          chart.graph_settings(self.cursor(rows), "x"))
 
     def test_database_without_the_migration(self):
@@ -190,24 +201,35 @@ class GraphSettingsTest(unittest.TestCase):
             pass
         for code in (1054, 1146):  # unknown column, unknown table
             error = OperationalError(code, "Unknown column 's.graph_min_range' in 'field list'")
-            self.assertEqual((None, [], None), chart.graph_settings(self.cursor(error=error), "temp_ext"))
+            self.assertEqual(chart.NO_SETTINGS, chart.graph_settings(self.cursor(error=error), "temp_ext"))
         with self.assertRaises(OperationalError):  # any other error is not hidden
             chart.graph_settings(self.cursor(error=OperationalError(2013, "Lost connection")), "temp_ext")
 
-    def test_database_without_migration_005(self):
-        # Migration 004 applied, not 005: its settings kept, drawn as a line
-        executed = []
-
+    def missing_column_cursor(self, column, executed):
         class Cursor:
             def execute(self, sql, params):
                 sql % tuple(repr(param) for param in params)
                 executed.append(sql)
-                if "graph_kind" in sql:
-                    raise RuntimeError(1054, "Unknown column 's.graph_kind' in 'field list'")
+                if column in sql:
+                    raise RuntimeError(1054, "Unknown column 's.%s' in 'field list'" % column)
 
             def fetchall(self):
-                return [(10, None, 0, 10, "#ddf2d6")]
-        self.assertEqual((10.0, [(0.0, 10.0, "#ddf2d6")], None), chart.graph_settings(Cursor(), "temp_ext"))
+                # The columns not read are NULL
+                return [(10, None if "graph_kind" not in executed[-1] else "direction", None, None, 0, 10, "#ddf2d6")]
+        return Cursor()
+
+    def test_database_without_migration_005(self):
+        # Migration 004 applied, not 005: its settings kept, drawn as a line
+        executed = []
+        self.assertEqual((10.0, [(0.0, 10.0, "#ddf2d6")], None, None, None),
+                         chart.graph_settings(self.missing_column_cursor("graph_kind", executed), "temp_ext"))
+        self.assertEqual(3, len(executed))
+
+    def test_database_without_migration_006(self):
+        # Migrations 004 and 005 applied, not 006: their settings kept, scale fitted to the values
+        executed = []
+        self.assertEqual((10.0, [(0.0, 10.0, "#ddf2d6")], chart.DIRECTION, None, None),
+                         chart.graph_settings(self.missing_column_cursor("graph_floor", executed), "wind_dir"))
         self.assertEqual(2, len(executed))
 
 
@@ -219,6 +241,36 @@ class MinRangeTest(unittest.TestCase):
         self.assertEqual((1012.0, 1014.5), chart.value_range(buckets))
         self.assertEqual((1012.0, 1014.5), chart.value_range(buckets, 2))  # values already higher than that
         self.assertEqual((5.0, 15.0), chart.value_range([(0, 10.0, 10.0, 10.0, 1)], 10))  # flat
+
+    def test_floor_and_ceiling(self):
+        no_rain = [(0, 0.0, 0.0, 0.0, 1)]
+        self.assertEqual((-0.5, 0.5), chart.value_range(no_rain))  # a flat line in the middle
+        self.assertEqual((0.0, 1.0), chart.value_range(no_rain, floor=0))  # at the bottom
+        drizzle = [(0, 0.2, 0.0, 0.4, 1)]
+        self.assertEqual((0.0, 0.4), chart.value_range(drizzle, floor=0))
+        self.assertEqual((0.0, 5.0), chart.value_range(drizzle, 5, floor=0))  # widened upwards
+        humid = [(0, 92.0, 90.0, 95.0, 1)]
+        self.assertEqual((80.0, 100.0), chart.value_range(humid, 20, ceiling=100))  # widened downwards
+        self.assertEqual((90.0, 100.0), chart.value_range(humid, ceiling=100))
+        # Both: a fixed scale, whatever min_range; a value beyond is still drawn
+        battery = [(0, 50.0, 40.0, 60.0, 1)]
+        self.assertEqual((0.0, 100.0), chart.value_range(battery, 500, floor=0, ceiling=100))
+        self.assertEqual((0.0, 100.0), chart.value_range([(0, 100.0, 100.0, 100.0, 1)], floor=0, ceiling=100))
+        self.assertEqual((-1.0, 105.0), chart.value_range([(0, 50.0, -1.0, 105.0, 1)], floor=0, ceiling=100))
+
+    def test_no_rain_drawn_at_the_bottom(self):
+        start = 1764000000
+        buckets = [(start + i * 900, 0.0, 0.0, 0.0, 1) for i in range(96)]
+        root = parse_svg(chart.chart_svg(buckets, start, start + DAY, 900, 980, 392, unit="mm", floor=0))
+        values = [float(t.text) for t in root.iter(SVG + "text") if t.get("text-anchor") == "end"]
+        self.assertEqual((0.0, 1.0), (min(values), max(values)))
+        bottom = max(float(line.get("y1")) for line in root.iter(SVG + "line"))
+        points = root.find(SVG + "polyline").get("points").split()
+        self.assertEqual({bottom}, {float(point.split(",")[1]) for point in points})
+        # Thumbnail: the line along the bottom edge (its padding apart)
+        root = parse_svg(chart.sparkline_svg(buckets, start, start + DAY, 900, 100, 40, floor=0))
+        points = root.find(SVG + "polyline").get("points").split()
+        self.assertEqual({38.0}, {float(point.split(",")[1]) for point in points})
 
 
 class FetchBucketsTest(unittest.TestCase):
@@ -508,10 +560,10 @@ class FakeCursor:
     SENSORS = [(b"temp_ext", "Température", "°C", 1, 0), (b"pressure", "Pression", "hPa", 1, 0),
                (b"wind_dir", "Direction du vent", "°", 0, 0)]
     # graph_settings(): rows of the LEFT JOIN sensors / graph_colour_bands
-    SETTINGS = {"temp_ext": [(10, None, None, 0, "#dcedfb"), (10, None, 0, 10, "#ddf2d6"),
-                             (10, None, 20, None, "#fcf4c2")],
-                "pressure": [(20, None, None, None, None)],
-                "wind_dir": [(None, "direction", None, None, None)]}
+    SETTINGS = {"temp_ext": [(10, None, None, None, None, 0, "#dcedfb"), (10, None, None, None, 0, 10, "#ddf2d6"),
+                             (10, None, None, None, 20, None, "#fcf4c2")],
+                "pressure": [(20,) + (None,) * 6],
+                "wind_dir": [(None, "direction") + (None,) * 5]}
 
     def __init__(self, log):
         self.log = log
@@ -614,6 +666,20 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertEqual(10, data["sensor"]["min_range"])
         self.assertEqual([[None, 0, "#dcedfb"], [0, 10, "#ddf2d6"], [20, None, "#fcf4c2"]], data["sensor"]["bands"])
         self.assertNotIn("bands", data["sensors"][0])  # only for the sensor shown
+        self.assertEqual((None, None), (data["sensor"]["floor"], data["sensor"]["ceiling"]))
+
+    def test_floor_and_ceiling(self):
+        saved = FakeCursor.SETTINGS
+        try:
+            FakeCursor.SETTINGS = dict(saved, pressure=[(None, None, 0, 100, None, None, None)])
+            data = json.loads(self.run_script("measures.json", "sensor=pressure")[1])
+            _, body = self.run_script("graph.svg", "sensor=pressure&maxepoch=1764086399&width=980")
+        finally:
+            FakeCursor.SETTINGS = saved
+        self.assertEqual((0, 100), (data["sensor"]["floor"], data["sensor"]["ceiling"]))
+        labels = [t.text for t in parse_svg(body).iter(SVG + "text")]
+        self.assertIn("0", labels)
+        self.assertIn("100", labels)
 
     def test_graph_svg_bands_and_min_range(self):
         # Measures from 11 to 13 °C, scale of at least 10 °C: from 7 to 17, over the bands below 10 and 10-20
@@ -637,8 +703,9 @@ class CgiScriptsTest(unittest.TestCase):
             self.assertIn("max-age", head)
             self.assertIsNotNone(parse_svg(body).find(SVG + "polyline"))
             data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
-            self.assertEqual((None, [], None), (data["sensor"]["min_range"], data["sensor"]["bands"],
-                                                data["sensor"]["kind"]))
+            self.assertEqual((None, [], None, None, None), (data["sensor"]["min_range"], data["sensor"]["bands"],
+                                                            data["sensor"]["kind"], data["sensor"]["floor"],
+                                                            data["sensor"]["ceiling"]))
         finally:
             FakeCursor.execute = saved
 

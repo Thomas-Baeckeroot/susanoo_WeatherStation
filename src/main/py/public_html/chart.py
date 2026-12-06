@@ -40,8 +40,15 @@ TEXT_COLOUR = "#4a5262"
 # Colours of the background bands, from the database: written into the SVG (and the page's HTML), so only CSS
 # colour syntax gets through
 COLOUR_PATTERN = re.compile(r"^(#[0-9A-Fa-f]{3,8}|[A-Za-z]{1,30}|(rgb|hsl)a?\([0-9.,% ]{1,40}\))$")
-# MariaDB errors of a database without migration 004 or 005 (graph settings): unknown column, unknown table
+# MariaDB errors of a database without migration 004, 005 or 006 (graph settings): unknown column, unknown table
 MISSING_SCHEMA_ERRORS = (1054, 1146)
+# Columns of the sensors read by graph_settings(), by migration, newest first: a database without the newest
+# ones (e.g. a station updated by 'git pull' only) reads the older ones, None for the others
+SETTINGS_COLUMNS = (
+    ("006", "s.graph_min_range, s.graph_kind, s.graph_floor, s.graph_ceiling"),
+    ("005", "s.graph_min_range, s.graph_kind, NULL, NULL"),
+    ("004", "s.graph_min_range, NULL, NULL, NULL"),
+)
 # Kind of graph (sensors.graph_kind, migration 005) of directions in degrees, clockwise from the north (e.g.
 # where the wind comes from): averaged as unit vectors, drawn as dots on a compass scale. None: a line
 DIRECTION = "direction"
@@ -49,7 +56,8 @@ KINDS = (DIRECTION,)
 # Compass points every 22.5°, from the north (French initials: O = ouest, west), as html/graph.js
 COMPASS_POINTS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO")
 
-GraphSettings = collections.namedtuple("GraphSettings", "min_range bands kind")
+GraphSettings = collections.namedtuple("GraphSettings", "min_range bands kind floor ceiling")
+NO_SETTINGS = GraphSettings(None, (), None, None, None)
 
 log = logging.getLogger("chart")
 
@@ -198,36 +206,43 @@ def format_direction(degrees):
 
 
 def graph_settings(curs, sensor):
-    """GraphSettings(min_range, bands, kind) of the graphs of `sensor`, from bin/db_migrations/004 and 005:
-    min_range, the smallest height of the value scale (None: fitted to the values); bands, the colours drawn
-    behind the curve, [(from value or None, to value or None, colour)], from the lowest; kind, None (a line) or
-    DIRECTION.
+    """GraphSettings(min_range, bands, kind, floor, ceiling) of the graphs of `sensor`, from bin/db_migrations/004
+    to 006: min_range, the smallest height of the value scale (None: fitted to the values); bands, the colours
+    drawn behind the curve, [(from value or None, to value or None, colour)], from the lowest; kind, None (a line)
+    or DIRECTION; floor and ceiling, the values at the bottom and top of the scale (None: fitted to the values),
+    see value_range().
 
-    Without these migrations (e.g. a station updated by 'git pull' only), graphs are drawn as before: without
-    005, kind None; without 004 either, GraphSettings(None, [], None)."""
-    rows = None
-    for kind_column in ("s.graph_kind", "NULL"):
+    Without these migrations (e.g. a station updated by 'git pull' only), graphs are drawn as before: the settings
+    of the missing ones are None; without 004, NO_SETTINGS."""
+    rows = error = None
+    for migration, columns in SETTINGS_COLUMNS:
         try:
-            curs.execute("SELECT    s.graph_min_range, " + kind_column + ", b.from_value, b.to_value, b.colour"
+            curs.execute("SELECT    " + columns + ", b.from_value, b.to_value, b.colour"
                          " FROM     sensors s LEFT JOIN graph_colour_bands b ON b.scale = s.graph_colour_scale"
                          " WHERE    s.name = %s"
                          " ORDER BY b.from_value, b.id", (sensor,))
             rows = curs.fetchall()
             break
-        except Exception as error:
-            if (getattr(error, "args", None) or (None,))[0] not in MISSING_SCHEMA_ERRORS:
+        except Exception as caught:
+            if (getattr(caught, "args", None) or (None,))[0] not in MISSING_SCHEMA_ERRORS:
                 raise
-            log.warning("Graph settings: migration %s not applied? %s",
-                        "004 or 005" if kind_column != "NULL" else "004", error)
+            error = caught
+    if error is not None:
+        log.warning("Graph settings: %s? %s", "migrations after %s not applied" % migration if rows is not None
+                    else "migration 004 not applied", error)
     if rows is None:
-        return GraphSettings(None, [], None)
-    min_range = number_or_none(rows[0][0]) if rows else None
-    kind = rows[0][1] if rows else None
+        return NO_SETTINGS
+    first = rows[0] if rows else (None,) * 4
+    min_range, kind, floor, ceiling = number_or_none(first[0]), first[1], number_or_none(first[2]), \
+        number_or_none(first[3])
     if kind is not None and kind not in KINDS:
         log.warning("Unknown graph kind %r of %s: drawn as a line", kind, sensor)
         kind = None
+    if floor is not None and ceiling is not None and floor >= ceiling:
+        log.warning("Graph floor %r not below its ceiling %r for %s: both ignored", floor, ceiling, sensor)
+        floor = ceiling = None
     bands = []
-    for _, _, lower, upper, colour in rows:
+    for _, _, _, _, lower, upper, colour in rows:
         lower, upper = number_or_none(lower), number_or_none(upper)
         if colour is None:  # LEFT JOIN: no colour scale
             continue
@@ -235,7 +250,7 @@ def graph_settings(curs, sensor):
             log.warning("Colour band (%r, %r, %r) of %s ignored", lower, upper, colour, sensor)
             continue
         bands.append((lower, upper, colour))
-    return GraphSettings(min_range if min_range and min_range > 0 else None, bands, kind)
+    return GraphSettings(min_range if min_range and min_range > 0 else None, bands, kind, floor, ceiling)
 
 
 def number_or_none(value):
@@ -289,18 +304,33 @@ def nice_ticks(low, high, count=5):
     return [round(k * step, 10) for k in range(first, last + 1)], step
 
 
-def value_range(buckets, min_range=None):
-    """(low, high) of the values of the buckets, widened around their middle to at least `min_range`."""
+def value_range(buckets, min_range=None, floor=None, ceiling=None):
+    """(low, high) of the values of the buckets, from `floor` and to `ceiling` when set (or beyond, to a value
+    beyond them), widened to at least `min_range`: upwards from a floor, downwards from a ceiling, else around the
+    middle (with both, the scale is fixed). A flat line gets a visible scale, e.g. 0 to 1 for no rain (floor 0)."""
     low = min(bucket[2] for bucket in buckets)
     high = max(bucket[3] for bucket in buckets)
+    if floor is not None:
+        low = min(low, floor)
+    if ceiling is not None:
+        high = max(high, ceiling)
     if min_range and high - low < min_range:
-        middle = (low + high) / 2.0
-        low, high = middle - min_range / 2.0, middle + min_range / 2.0
+        low, high = widened(low, high, min_range, floor, ceiling)
     if high - low < 1e-9:
-        # Flat line: centred, with a visible scale
-        margin = max(abs(low) * 0.01, 0.5)
-        low, high = low - margin, high + margin
+        low, high = widened(low, high, 2 * max(abs(low) * 0.01, 0.5), floor, ceiling)
     return low, high
+
+
+def widened(low, high, height, floor, ceiling):
+    """[low, high] made `height` high: upwards from a floor, downwards from a ceiling, else around its middle."""
+    if floor is not None and ceiling is not None:
+        return low, high
+    if floor is not None:
+        return low, low + height
+    if ceiling is not None:
+        return high - height, high
+    middle = (low + high) / 2.0
+    return middle - height / 2.0, middle + height / 2.0
 
 
 def band_rects(bands, left, width, y, low, high):
@@ -349,15 +379,16 @@ def dot_opacity(bucket):
     return 0.25 + 0.75 * bucket[5]
 
 
-def sparkline_svg(buckets, start, end, step, width, height, title=None, min_range=None, bands=(), kind=None):
+def sparkline_svg(buckets, start, end, step, width, height, title=None, min_range=None, bands=(), kind=None,
+                  floor=None, ceiling=None):
     """Thumbnail of the index page: the average line over a light area, the last value marked, no text.
-    min_range, bands and kind: see graph_settings(). Over colour bands, the line has no area: it would dull
+    min_range, bands, kind, floor and ceiling: see graph_settings(). Over colour bands, the line has no area: it would dull
     them. Directions: dots on a scale from north (bottom) to north (top), dashed lines at E, S and O."""
     if not buckets:
         return no_data_svg(width, height, title)
     if kind == DIRECTION:
         return direction_sparkline_svg(buckets, start, end, step, width, height, title)
-    low, high = value_range(buckets, min_range)
+    low, high = value_range(buckets, min_range, floor, ceiling)
     pad = 2.0
     span = float(end - start)
 
@@ -439,9 +470,10 @@ def compass_ticks(plot_height):
     return list(range(0, 361, 45 if plot_height >= 9 * 20 else 90))
 
 
-def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min_range=None, bands=(), kind=None):
-    """Graph with axes: min-max band, average line, value and time scales (local time).
-    min_range, bands and kind: see graph_settings(). Directions: one dot per bucket (see dot_opacity()) on a
+def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min_range=None, bands=(), kind=None,
+              floor=None, ceiling=None):
+    """Graph with axes: min-max band, average line, value and time scales (local time), ending on round values.
+    min_range, bands, kind, floor and ceiling: see graph_settings(). Directions: one dot per bucket (see dot_opacity()) on a
     compass scale, without band nor unit."""
     if not buckets:
         return no_data_svg(width, height, title)
@@ -451,7 +483,8 @@ def chart_svg(buckets, start, end, step, width, height, unit="", title=None, min
     if direction:
         y_ticks, bands, unit = compass_ticks(plot_height), (), ""
     else:
-        y_ticks, y_step = nice_ticks(*value_range(buckets, min_range), count=max(2, plot_height // 40))
+        y_ticks, y_step = nice_ticks(*value_range(buckets, min_range, floor, ceiling),
+                                     count=max(2, plot_height // 40))
     low, high = y_ticks[0], y_ticks[-1]
     span = float(end - start)
 

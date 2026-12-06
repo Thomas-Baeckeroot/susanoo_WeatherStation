@@ -5,11 +5,12 @@
 Measures of one sensor for the graph page html/graph.html, reduced to one bucket per pixel column:
     measures.json?sensor=temp_ext[&end=<epoch>][&span=<s> | &start=<epoch>][&points=<n>]
 Default: the 24 hours up to now, the sensor of highest priority. Answers in JSON:
-    {"sensor": {..., "min_range", "bands": [[from, to, colour], ...], "kind"}, "sensors": [{...}], "start",
-     "end", "step", "sample", "first", "last": [epoch, value], "buckets": [[start of bucket, average, min, max,
-     count]]}
-"min_range", "bands" and "kind" (see chart.graph_settings()): null, [] and null when not set. Kind "direction":
-buckets [start of bucket, mean direction, same, same, count, steadiness from 0 to 1] (chart.direction_bucket()).
+    {"sensor": {..., "min_range", "bands": [[from, to, colour], ...], "kind", "floor", "ceiling"},
+     "sensors": [{...}], "start", "end", "step", "sample", "first", "last": [epoch, value],
+     "buckets": [[start of bucket, average, min, max, count]]}
+"min_range", "bands", "kind", "floor" and "ceiling" (see chart.graph_settings()): null, [] and null when not
+set. Kind "direction": buckets [start of bucket, mean direction, same, same, count, steadiness from 0 to 1]
+(chart.direction_bucket()).
 or {"error": "..."} (always with HTTP 200: CGI scripts of http.server cannot set the status).
 """
 
@@ -122,7 +123,7 @@ def measures(parameters):
         name = sensor["name"]
         settings = chart.graph_settings(curs, name)
         sensor = dict(sensor, min_range=settings.min_range, bands=[list(band) for band in settings.bands],
-                      kind=settings.kind)
+                      kind=settings.kind, floor=settings.floor, ceiling=settings.ceiling)
         curs.execute("SELECT MIN(epochtimestamp) FROM raw_measures WHERE sensor = %s", (name,))
         first = curs.fetchone()[0]
         curs.execute("SELECT epochtimestamp, measure FROM raw_measures WHERE sensor = %s"

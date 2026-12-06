@@ -56,7 +56,7 @@ def main():
             curs.execute("SET SESSION max_statement_time = %s", (MAX_STATEMENT_SECONDS,))
             curs.execute("SELECT sensor_label, unit FROM sensors WHERE name = %s", (sensor,))
             row = curs.fetchone()
-            settings = chart.graph_settings(curs, sensor) if row else chart.GraphSettings(None, [], None)
+            settings = chart.graph_settings(curs, sensor) if row else chart.NO_SETTINGS
             buckets = chart.fetch_buckets(curs, sensor, start, end, step, kind=settings.kind) if row else []
         finally:
             conn.close()
