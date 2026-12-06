@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import cgi
-import chart
-import db_module
-from html import escape as escape_html  # not "import html": this script builds its page in a variable "html"
-import locale
+"""
+Home page: the latest value of each sensor as a tile with its 24 h thumbnail, in groups (sensors.home_group,
+migration 008), and the latest picture of each camera.
+
+Kept light for the Raspberry Pis: one process, a few indexed queries, CSS and JavaScript written into the page
+(html/home.css, html/home.js: no link to create in the web root, no extra request). The pictures load first; the
+thumbnails then come in one request (thumbnails.json) for the tiles shown, drawn by the server as graph.svg's.
+Each visitor may reorder, fold or hide groups and tiles: kept in their browser (localStorage), applied in CSS
+before the first paint (BOOT_SCRIPT), never sent to the server.
+"""
+
+import calendar
+from html import escape as escape_html  # not "import html": a common name for the page's text
 import logging
 import os
 import re
@@ -14,7 +22,8 @@ import time
 import traceback
 import urllib.parse
 
-# from sensors_functions import iso_timestamp
+import chart
+import db_module
 
 HOME = db_module.get_home()
 logging.basicConfig(
@@ -23,42 +32,180 @@ logging.basicConfig(
     format='%(asctime)s %(levelname)-8.8s%(name)-14s (%(process)5d) %(message)s')
 log = logging.getLogger("index.html.py")
 
-METEO_FOLDER = "/home/pi/meteo/"
-CAPTURES_FOLDER = METEO_FOLDER + "captures/"
-# The graph page needs its links in the web root (bin/create_server_pages.sh, re-run after a 'git pull' that adds
-# pages): until then, thumbnails link to the large SVG graph. Paths relative to the server's working directory
-GRAPH_PAGE_AVAILABLE = os.path.exists("html/graph.html") and os.path.exists("measures.json")
+TITLE = "Centrale météo St Benoît"
+# Files written into the page, next to this script (its real directory: the web root holds a link to it)
+PAGES_FOLDER = os.path.dirname(os.path.realpath(__file__))
+# Values older than this are listed with their time; sensors without a value since RECENT_SECONDS: "—"
+STALE_SECONDS = 3600
+RECENT_SECONDS = 2 * 86400
+# Priorities (sensors.priority): above MAJOR in bold, below MINOR in grey (a group whose sensors are all below
+# it is folded until the visitor opens it); HIDDEN or less: recorded, not listed (e.g. cameras)
+MAJOR, MINOR, HIDDEN = 70, 35, 10
+# Groups (sensors.home_group) with a name in the page's language; other keys are shown as they are
+GROUP_LABELS = {"outdoor": "Extérieur", "sun": "Soleil", "wind": "Vent", "rain": "Pluie",
+                "technical": "Technique"}
+UNGROUPED = "_sensors"  # key of the group of the sensors without one ("_": never a key of the database)
+UNGROUPED_LABEL = "Capteurs"
+PHOTOS = "_photos"
+# A picture's name holds its time, in UTC when marked "Z": tilleul_2026-12-06Z14-45-08.jpg
+PICTURE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})(.)(\d{2})-(\d{2})")
 
-log.info("Start generating index.html")
-
-form = cgi.FieldStorage()
-locale.getdefaultlocale()
-print("Content-type: text/html; charset=utf-8\n")
-
-html = """<?xml version="1.0" encoding="UTF-8" ?>
-<!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="fr" lang="fr" dir="ltr">
-<head>
-    <title>Centrale météo St Benoît</title>
-    <link rel="icon" type="image/svg+xml" href="html/favicon.svg">
-    <style>
-        /* Spinner shown behind images until they are loaded */
-        img.loading {
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='none' stroke='%23eee' stroke-width='3' stroke-dasharray='42 15'%3E%3CanimateTransform attributeName='transform' type='rotate' from='0 12 12' to='360 12 12' dur='1s' repeatCount='indefinite'/%3E%3C/circle%3E%3C/svg%3E");
-            background-repeat: no-repeat;
-            background-position: center;
-            background-size: 1.5em 1.5em;
+# Saved choices of the visitor, as CSS rules, before the page is drawn (see html/home.js, which uses it after)
+BOOT_SCRIPT = r"""(function () {
+    var KEY = "susanoo.home.v1";
+    function load() {
+        try {
+            var prefs = JSON.parse(localStorage.getItem(KEY));
+            return prefs && typeof prefs === "object" ? prefs : {};
+        } catch (error) {
+            return {};
         }
-    </style>
-</head>
-<body style="background-color: lightsteelblue;">"""
+    }
+    function quote(value) {
+        return '"' + String(value).replace(/[\\"]/g, "\\$&").replace(/[\r\n]/g, " ") + '"';
+    }
+    function css(prefs) {
+        var rules = [];
+        (prefs.blocks || []).forEach(function (key, index) {
+            rules.push(".block[data-block=" + quote(key) + "]{order:" + index + "}");
+        });
+        var tiles = prefs.tiles || {};
+        Object.keys(tiles).forEach(function (block) {
+            (tiles[block] || []).forEach(function (name, index) {
+                rules.push(".tile[data-sensor=" + quote(name) + "]{order:" + index + "}");
+            });
+        });
+        (prefs.hidden || []).forEach(function (name) {
+            var tile = ".tile[data-sensor=" + quote(name) + "]";
+            rules.push(tile + "{display:none}", ".editing " + tile + "{display:block;opacity:.45}");
+        });
+        var folded = prefs.folded || {};
+        Object.keys(folded).forEach(function (key) {
+            var block = ".block[data-block=" + quote(key) + "]";
+            rules.push(block + " .content{display:" + (folded[key] ? "none" : "block") + "}",
+                       block + ' h2 .toggle::before{content:"' + (folded[key] ? "▸" : "▾") + ' "}');
+        });
+        return rules.join("\n");
+    }
+    var style = document.createElement("style");
+    style.textContent = css(load());
+    document.head.appendChild(style);
+    window.susanooHome = {KEY: KEY, load: load, css: css, style: style};
+})();"""
 
-two_day_ago = str(db_module.epoch_now() - 172800)
 
-try:
-    # Connect or Create DB File
-    conn = db_module.get_conn()
-    curs = conn.cursor()
+def page_file(name):
+    """Text of a file of the page (html/home.css...), "" if missing (the page still works, plainer)."""
+    try:
+        with open(os.path.join(PAGES_FOLDER, name), encoding="utf-8") as source:
+            return source.read()
+    except OSError:
+        log.warning("%s missing", name)
+        return ""
+
+
+def optional_rows(curs, sql, params=()):
+    """Rows of a query on a column of a migration, [] on a database without it (e.g. a station updated by 'git
+    pull' only): the page is then shown as without that setting."""
+    try:
+        curs.execute(sql, params)
+        return curs.fetchall()
+    except Exception as error:
+        if (getattr(error, "args", None) or (None,))[0] not in chart.MISSING_SCHEMA_ERRORS:
+            raise
+        log.warning("Home page without a setting, migration not applied? %s", error)
+        return []
+
+
+def format_value(value, decimals, unit, direction):
+    """HTML of a value with the sensor's decimals and unit, a direction as a compass point."""
+    if value is None:
+        return "—"
+    if direction:
+        return escape_html(chart.format_direction(value))
+    try:
+        text = "%.*f" % (max(0, min(int(decimals), 6)), value) if decimals is not None else "%g" % value
+    except (TypeError, ValueError):
+        text = escape_html(str(value))
+    return text + ('<span class="unit"> ' + escape_html(unit) + '</span>' if unit else "")
+
+
+def local_time(epoch, now):
+    """'15:40' today, else '5/12 15:40' (numbers only: the server's locale may be English)."""
+    moment = time.localtime(epoch)
+    if time.strftime("%Y%m%d", moment) == time.strftime("%Y%m%d", time.localtime(now)):
+        return time.strftime("%H:%M", moment)
+    return time.strftime("%-d/%m %H:%M", moment)
+
+
+def picture_time(path, now):
+    """Local time of a picture from its name, "" if it has none."""
+    found = PICTURE_TIME.search(path or "")
+    if not found:
+        return ""
+    year, month, day, separator, hour, minute = found.groups()
+    fields = (int(year), int(month), int(day), int(hour), int(minute), 0)
+    try:
+        if separator == "Z":
+            return local_time(calendar.timegm(fields + (0, 0, 0)), now)
+        return local_time(time.mktime(fields + (0, 0, -1)), now)
+    except (OverflowError, ValueError):
+        return ""
+
+
+def tile_html(sensor, last, directions, end, now):
+    name, priority = sensor["name"], sensor["priority"]
+    classes = ["tile", "major" if priority > MAJOR else "minor" if priority < MINOR else ""]
+    when, title, value_html = "", "", "—"
+    if last is None:
+        classes.append("empty")
+        when = "pas de mesure récente"
+    else:
+        epoch, value = last
+        value_html = format_value(value, sensor["decimals"], sensor["unit"], name in directions)
+        title = time.strftime("Mesure du %-d/%m/%Y à %H:%M:%S", time.localtime(epoch))
+        if now - epoch > STALE_SECONDS:
+            when = local_time(epoch, now)
+    href = ("html/graph.html?sensor=" + urllib.parse.quote(name) if GRAPH_PAGE_AVAILABLE else
+            "graph.svg?sensor=" + urllib.parse.quote(name) + "&maxepoch=" + str(end) + "&width=980")
+    return ('<div class="' + " ".join(c for c in classes if c) + '" data-sensor="' + escape_html(name) + '">'
+            '<a class="tile-link" href="' + escape_html(href) + '"' +
+            (' title="' + escape_html(title) + '"' if title else "") + '>'
+            '<span class="label">' + escape_html(sensor["label"]) + '</span>'
+            '<span class="value">' + value_html + '</span>' +
+            ('<span class="when">' + escape_html(when) + '</span>' if when else "") +
+            ('<span class="spark"></span>' if last is not None else "") +
+            '</a></div>')
+
+
+def photo_html(camera, now):
+    label, path = camera["label"], camera["path"]
+    if not path:
+        # No picture recorded yet (e.g. a new camera, or a remote one before its first copy)
+        return ('<figure class="photo"><div class="none">Pas encore de photo</div><figcaption>' +
+                escape_html(label) + '</figcaption></figure>')
+    # Camera folder = first path component (sensor names are VARBINARY(8) and may be truncated). The labels and
+    # paths may come from a remote station's database: escaped
+    folder = path.split("/")[0]
+    taken = picture_time(path, now)
+    return ('<figure class="photo"><a href="html/capture.html?' +
+            escape_html(urllib.parse.urlencode({"s": folder}, quote_via=urllib.parse.quote_plus)) + '">'
+            '<img class="loading" fetchpriority="high" src="captures/' + escape_html(urllib.parse.quote(path)) +
+            '" width="4" height="3" alt="' + escape_html(label) + '"></a>'
+            '<figcaption>' + escape_html(label) + (" · " + taken if taken else "") + '</figcaption></figure>')
+
+
+def block_html(key, label, content, folded, count=None):
+    return ('<section class="block' + (" collapsed" if folded else "") + '" data-block="' + escape_html(key) +
+            '"' + (' data-folded="1"' if folded else "") + '>'
+            '<h2><button type="button" class="toggle" aria-expanded="' + ("false" if folded else "true") + '">' +
+            escape_html(label) + '</button>' +
+            ('<span class="count">' + str(count) + '</span>' if count is not None else "") +
+            '</h2><div class="content">' + content + '</div></section>')
+
+
+def read_station(curs, now):
+    """(sensors listed, cameras, {name: (epoch, value)}, directions, {name: group}) from the database."""
     # Last value of each sensor: the derived table uses the (sensor, epochtimestamp) index once
     # ("index for group-by"); a correlated MAX() subquery per row took ~45 s on the NAS
     curs.execute(
@@ -69,178 +216,95 @@ try:
         "          GROUP BY sensor ) AS last"
         "  JOIN  raw_measures AS raw"
         "    ON  raw.sensor = last.sensor AND raw.epochtimestamp = last.last_epoch",
-        (int(two_day_ago),))
-    values = curs.fetchall()
-    last_values = {}
-    for value in values:
-        (sensor, max_epoch, measure) = value
-        last_values[sensor.decode("utf-8")] = (max_epoch, measure)
-    # TODO Upper request should be included as LEFT JOIN in below request
-    # but when doing so, response took much more time...
-
+        (int(now - RECENT_SECONDS),))
+    last_values = {sensor.decode("utf-8"): (epoch, measure) for sensor, epoch, measure in curs.fetchall()}
     curs.execute(
-        "SELECT  name, priority, sensor_label, unit, filepath_data "
+        "SELECT  name, priority, sensor_label, unit, decimals, filepath_data "
         "FROM    sensors"
         "    LEFT JOIN captures ON sensors.name = captures.sensor_name "
-        "ORDER BY priority DESC;")
-    # SELECT name, priority, sensor_label, unit, epochtimestamp, measure
-    # FROM   sensors
-    #     LEFT JOIN raw_measures ON sensors.name = raw_measures.sensor
-    #     AND epochtimestamp = ( SELECT  MAX(epochtimestamp)  FROM    raw_measures  WHERE   sensor = sensors.name );
-    sensors = curs.fetchall()
-    # Sensors of directions (migration 005): their value is written as a compass point. Without that migration,
-    # values are written as before
+        "ORDER BY priority DESC")
+    sensors, cameras = [], []
+    for name, priority, label, unit, decimals, path in curs.fetchall():
+        name = name.decode("ascii")
+        if unit == "picture":
+            cameras.append({"name": name, "label": label or name, "path": path})
+        elif (priority or 0) > HIDDEN:
+            sensors.append({"name": name, "priority": priority, "label": label or name, "unit": unit or "",
+                            "decimals": decimals})
+    # Settings of migrations 005 (graph kind: directions written as compass points) and 008 (groups)
+    directions = {row[0].decode("ascii") for row in
+                  optional_rows(curs, "SELECT name FROM sensors WHERE graph_kind = %s", (chart.DIRECTION,))}
+    groups = {row[0].decode("ascii"): row[1] for row in
+              optional_rows(curs, "SELECT name, home_group FROM sensors WHERE home_group IS NOT NULL")}
+    return sensors, cameras, last_values, directions, groups
+
+
+def blocks_html(sensors, cameras, last_values, directions, groups, end, now):
+    """The groups of tiles, by the highest priority of their sensors, and the photos after the first one."""
+    grouped = {}
+    for sensor in sensors:  # by priority
+        grouped.setdefault(groups.get(sensor["name"]) or UNGROUPED, []).append(sensor)
+    blocks = []
+    for key, members in sorted(grouped.items(), key=lambda item: -max(s["priority"] for s in item[1])):
+        label = UNGROUPED_LABEL if key == UNGROUPED else GROUP_LABELS.get(key, key)
+        tiles = "".join(tile_html(s, last_values.get(s["name"]), directions, end, now) for s in members)
+        blocks.append(block_html(key, label, '<div class="tiles">' + tiles + '</div>',
+                                 max(s["priority"] for s in members) < MINOR, len(members)))
+    if cameras:
+        photos = block_html(PHOTOS, "Photos", '<div class="photos">' +
+                            "".join(photo_html(camera, now) for camera in cameras) + '</div>', False)
+        blocks.insert(min(1, len(blocks)), photos)
+    return "".join(blocks)
+
+
+def main():
+    now = db_module.epoch_now()
+    log.info("Start generating index.html")
+    body, latest, error = "", None, None
     try:
-        curs.execute("SELECT name FROM sensors WHERE graph_kind = %s", (chart.DIRECTION,))
-        directions = {row[0].decode("ascii") for row in curs.fetchall()}
-    except Exception as error:
-        if (getattr(error, "args", None) or (None,))[0] not in chart.MISSING_SCHEMA_ERRORS:
-            raise
-        log.warning("No graph kinds, migration 005 not applied? %s", error)
-        directions = set()
-    oldest_date = -1
-    sensor_list =\
-        "<table style=\"border: .15em solid black; border-collapse: collapse; background-color: white;\">\n" \
-        "<tr style=\"border: .1em solid black; background-color: silver;\">\n" \
-        "\t<th style=\"text-align: center;padding-right: 4em;\">Capteur</th>\n" \
-        "\t<th style=\"text-align: center;\">valeur</th>\n" \
-        "\t<td style=\"text-align: center;\">date</td>\n" \
-        "\t<td></td>\n</tr>"
-    camera_row = "<tr><td colspan=\"4\"><table style=\"width: 100%;text-align: center;\"><tr>"
-    for sensor in sensors:
-        (sensor_name, priority, sensor_label, unit, filepath_data) = sensor
-        sensor_name = sensor_name.decode('ascii')
+        conn = db_module.get_conn()
+        try:
+            sensors, cameras, last_values, directions, groups = read_station(conn.cursor(), now)
+        finally:
+            conn.close()
+        latest = max((epoch for epoch, _ in last_values.values()), default=None)
+        body = blocks_html(sensors, cameras, last_values, directions, groups, latest or now, now)
+    except Exception as err:
+        error = err
+        print("Exception: {0}".format(err), file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
 
-        if unit == "picture" and not filepath_data:
-            # No picture recorded yet (e.g. a new camera, or a remote one before its first copy)
-            camera_row = camera_row + "<td>" + escape_html(sensor_label or sensor_name) + "<br/>Pas encore de photo</td>"
-        elif unit == "picture":  # Below 10, sensors are not displayed in top list (ie: pictures from camera)
-            # Camera folder = first path component; sensor names are VARBINARY(8) and may be truncated
-            camera = filepath_data.split("/")[0]
-            result = urllib.parse.urlencode({"s": camera}, quote_via=urllib.parse.quote_plus)
-            # The labels and paths may come from a remote station's database: escaped, and a name without date
-            # must not break the whole page
-            taken = re.search(r"(\d{4}-\d{2}-\d{2}.\d{2}-\d{2})", filepath_data)
-            camera_row = \
-                camera_row + \
-                "<td><a href=\"/html/capture.html?" + result + \
-                "\"><img class=\"loading\" fetchpriority=\"high\" src=\"captures/" + \
-                escape_html(urllib.parse.quote(filepath_data)) + \
-                "\" width=\"360em\" height=\"270em\" style=\"background-color: lightgray\" /></a><br/>" + \
-                escape_html(sensor_label or "") + "<br/>" + (taken.group(1) if taken else "") + "</td>"
-
-        elif priority > 10:
-            if priority > 70:
-                style_row = ""
-                style_value = "font-weight: bold;"
-            elif priority < 35:
-                style_row = "color: Silver;"
-                style_value = ""
-            else:
-                style_row = ""
-                style_value = ""
-
-            sensor_list = sensor_list + "<tr style=\"border: .069em solid lightgray;" + style_row + "\">"
-            sensor_list = sensor_list + "\n\t<td style=\"padding-left: 1em;padding-right: 1em;\">" + \
-                escape_html(sensor_label or "")
-            if sensor_name in last_values:
-                (epochdate, value) = last_values[sensor_name]
-                if oldest_date < epochdate:
-                    oldest_date = epochdate
-                # locale.getdefaultlocale()
-                date_str = time.strftime('%-d/%m/%Y<br/>%H:%M:%S', time.localtime(epochdate))
-                sensor_list =\
-                    sensor_list + \
-                    "</td>\n\t<td style=\"text-align: center;" + \
-                    style_value + "\">" + (chart.format_direction(value) if sensor_name in directions and value is not None else
-                                            str(value) + " " + escape_html(unit or "")) + "</td>\n" + \
-                    "\t<td style=\"text-align: center;font-size: x-small;\">" + \
-                    date_str + \
-                    "</td>\n\t<td style=\"text-align: center;\">" + \
-                    ("<a href=\"html/graph.html?sensor=" + sensor_name + "\">" if GRAPH_PAGE_AVAILABLE else
-                     "<a href=\"graph.svg?sensor=" + sensor_name + "&maxepoch=" + str(oldest_date) + "&width=980\">") + \
-                    "<img class=\"loading\" data-src=\"graph.svg?sensor=" + sensor_name + "&maxepoch=" + str(oldest_date) + \
-                    "&width=100\" style=\"width:6.25em;height:2.5em; background-color: whitesmoke\" />" + \
-                    "</a><td></tr>\n"
-            else:
-                sensor_list = sensor_list + "</td>\n" \
-                              + "<td style=\"text-align: center;padding-left: 1em;padding-right: 2em;" \
-                              + style_value + "\">-</td>\n<td style=" \
-                              + "\"padding-left: 1em;padding-right: 2em;font-size: x-small;text-align: center;\">-" \
-                              + "</td>\n<td style=\"padding-left: 1em;padding-right: 2em;\"><td></tr>\n"
-
-        # end of 'for sensor in sensors:'
-
-    if oldest_date != -1:
-        date_str = time.strftime('%A %-d %B - %H:%M', time.localtime(oldest_date))
-        date_readings = "Dernier relevé le " + date_str
+    if latest is not None:
+        updated = ('<div class="updated' + (" stale" if now - latest > STALE_SECONDS else "") + '">Dernier relevé : '
+                   + time.strftime("%-d/%m à %H:%M", time.localtime(latest)) + '</div>')
     else:
-        date_readings = "Erreur de lecture de date!"
+        updated = '<div class="updated stale">Aucun relevé récent</div>'
+    # Thumbnails in one request (thumbnails.json), or one graph.svg each until its link is in the web root
+    thumbnails = "json" if os.path.exists("thumbnails.json") else "svg"
+    print("Content-type: text/html; charset=utf-8\n")
+    print('<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n'
+          '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+          '<title>' + escape_html(TITLE) + '</title>\n'
+          '<link rel="icon" type="image/svg+xml" href="html/favicon.svg">\n'
+          '<style>\n' + page_file("html/home.css") + '</style>\n'
+          '<script>\n' + BOOT_SCRIPT + '\n</script>\n'
+          # Without JavaScript the groups cannot be opened: all shown
+          '<noscript><style>.block.collapsed .content{display:block}</style></noscript>\n</head>\n'
+          '<body data-thumbnails="' + thumbnails + '" data-end="' + str(latest or now) + '">\n'
+          '<div class="page">\n'
+          '<header class="top"><h1>' + escape_html(TITLE) + '</h1>' + updated +
+          '<div class="actions"><a class="button" id="refresh" href="index.html">↻ Rafraîchir</a>'
+          '<button type="button" id="customise" hidden>Personnaliser</button></div></header>\n'
+          '<div class="edit-bar" id="edit-bar"></div>\n' +
+          ('<div class="error">Exception : ' + escape_html(str(error)) + '</div>\n' if error else "") +
+          '<main id="blocks">' + body + '</main>\n</div>\n'
+          '<script>\n' + page_file("html/home.js") + '\n</script>\n</body>\n</html>')
+    log.info("Terminated generating index.html")
 
-    sensor_list = \
-        sensor_list + \
-        "<tr style=\"border: .15em solid black;\">\n\t<td style=\"padding: 1em;\">" + \
-        "<form action=\"index.html\" id=\"refresh-form\">" + \
-        "<input type=\"submit\" id=\"refresh-button\" style=\"padding: 1.2em; width: 13em;\" value=\"Rafraîchir\" />" + \
-        "</form></td>\n\t<td style=\"padding: 1em;\" colspan=\"3\">" + date_readings + "</td></tr>" + camera_row + \
-        "</tr></table></td></tr></table>"
 
-    html = html + "<h3>Dernières valeurs:</h3>" + sensor_list
+# The graph page needs its links in the web root (bin/create_server_pages.sh, re-run after a 'git pull' that adds
+# pages): until then, tiles link to the large SVG graph. Paths relative to the server's working directory
+GRAPH_PAGE_AVAILABLE = os.path.exists("html/graph.html") and os.path.exists("measures.json")
 
-except Exception as err:
-    html = html + "<br/>Exception: {0}<br/>".format(err)
-    print("Exception: {0}".format(err), file=sys.stderr)
-    traceback.print_exc(file=sys.stderr)
-
-# Graphs are slow to generate and would take all the browser's connections: load them after the photos
-html = html + """<script>
-(function () {
-    // Grey out the refresh button while the new page is generated, so the click is visibly acknowledged
-    var refreshForm = document.getElementById("refresh-form");
-    if (refreshForm) {
-        refreshForm.addEventListener("submit", function () {
-            var button = document.getElementById("refresh-button");
-            setTimeout(function () {  // after the submission has started
-                button.disabled = true;
-                button.value = "Rafraîchissement…";
-            }, 0);
-            setTimeout(function () {
-                button.disabled = false;
-                button.value = "Rafraîchir";
-            }, 30000);
-        });
-    }
-})();
-(function () {
-    function loaded(img) { img.classList.remove("loading"); }
-    document.querySelectorAll("img.loading").forEach(function (img) {
-        if (img.getAttribute("src") && img.complete) {
-            loaded(img);
-        } else {
-            img.addEventListener("load", function () { loaded(img); });
-            img.addEventListener("error", function () { loaded(img); });
-        }
-    });
-
-    var photos = Array.prototype.filter.call(document.images, function (img) { return !img.dataset.src; });
-    var pending = photos.filter(function (img) { return !img.complete; }).length;
-    var started = false;
-    function loadGraphs() {
-        if (started) { return; }
-        started = true;
-        document.querySelectorAll("img[data-src]").forEach(function (img) { img.src = img.dataset.src; });
-    }
-    function photoDone() { if (--pending <= 0) { loadGraphs(); } }
-    photos.forEach(function (img) {
-        if (!img.complete) {
-            img.addEventListener("load", photoDone);
-            img.addEventListener("error", photoDone);
-        }
-    });
-    if (pending === 0) { loadGraphs(); }
-    setTimeout(loadGraphs, 5000);
-})();
-</script>"""
-html = html + "</body></html>"
-print(html)
-log.info("Terminated generating index.html")
+if __name__ == "__main__":
+    main()

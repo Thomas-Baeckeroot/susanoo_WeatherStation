@@ -4,8 +4,9 @@
 """
 SVG graph of one sensor over the 24 hours up to 'maxepoch' (default: now):
     graph.svg?sensor=temp_ext[&maxepoch=<epoch>][&width=<px>]
-Below 350 px wide (thumbnails of the index page): the line only, without text. The interactive graph page is
-html/graph.html; this image stays for the index thumbnails and older links.
+Below 350 px wide (thumbnails): the line only, without text. The interactive graph page is
+html/graph.html; this image stays for older links, and for the home page's thumbnails while its web root has no
+thumbnails.json (which draws them all in one request).
 """
 
 import logging
