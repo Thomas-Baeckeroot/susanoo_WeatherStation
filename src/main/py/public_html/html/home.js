@@ -24,8 +24,11 @@
         after: "Déplacer après",
         hide: "Masquer",
         show: "Afficher",
-        photoSize: "Taille des photos",
-        photoSizes: {small: "Petites photos", medium: "Photos moyennes", large: "Grandes photos", full: "Pleine largeur"},
+        photoSize: "Taille de toutes les photos",
+        photoSizes: {small: "Toutes : petites", medium: "Toutes : moyennes", large: "Toutes : grandes",
+            full: "Toutes : pleine largeur"},
+        ownSize: "Taille de cette photo",
+        ownSizes: {small: "Petite", medium: "Moyenne", large: "Grande", full: "Pleine largeur"},
         refreshing: "Rafraîchissement…",
     };
     const home = window.susanooHome;
@@ -335,10 +338,7 @@
         items().forEach(syncTile);
         refreshBlocks();
         refreshSelects();
-        const size = blocksElement.querySelector(".photo-size");
-        if (size) {
-            size.value = "medium";
-        }
+        syncPhotoSizes();
         loadThumbnails();
     }
 
@@ -433,18 +433,7 @@
             items.push(button("✕", TEXTS.deleteGroup, "block-delete"));
         }
         if (block.querySelector(".photos")) {
-            const size = document.createElement("select");
-            size.className = "photo-size";
-            size.title = TEXTS.photoSize;
-            size.setAttribute("aria-label", TEXTS.photoSize);
-            Object.keys(TEXTS.photoSizes).forEach((key) => {
-                const option = document.createElement("option");
-                option.value = key;
-                option.textContent = TEXTS.photoSizes[key];
-                size.appendChild(option);
-            });
-            size.value = TEXTS.photoSizes[prefs.photoSize] ? prefs.photoSize : "medium";
-            items.push(size);
+            items.push(sizeSelect("photo-size", TEXTS.photoSize, TEXTS.photoSizes));
         }
         block.querySelector("h2").appendChild(toolbox("span", items));
         const list = block.querySelector(".tiles");
@@ -486,6 +475,43 @@
         });
     }
 
+    function sizeSelect(className, title, labels) {
+        const select = document.createElement("select");
+        select.className = className;
+        select.title = title;
+        select.setAttribute("aria-label", title);
+        Object.keys(labels).forEach((key) => {
+            const option = document.createElement("option");
+            option.value = key;
+            option.textContent = labels[key];
+            select.appendChild(option);
+        });
+        return select;
+    }
+
+    // The size of all the photos (prefs.photoSize, medium by default), then of each one (prefs.photoSizes)
+    function allPhotosSize() {
+        return TEXTS.ownSizes[prefs.photoSize] ? prefs.photoSize : "medium";
+    }
+
+    function photoSize(photo) {
+        const own = (prefs.photoSizes || {})[photo.dataset.sensor];
+        return TEXTS.ownSizes[own] ? own : allPhotosSize();
+    }
+
+    function syncPhotoSizes() {
+        const all = blocksElement.querySelector(".photo-size");
+        if (all) {
+            all.value = allPhotosSize();
+        }
+        blocksElement.querySelectorAll(".photo[data-sensor]").forEach((photo) => {
+            const own = photo.querySelector(".photo-own-size");
+            if (own) {
+                own.value = photoSize(photo);
+            }
+        });
+    }
+
     function buildTools() {
         const hint = document.createElement("span");
         hint.textContent = TEXTS.hint;
@@ -505,9 +531,11 @@
         tiles().forEach(addTileTools);
         blocksElement.querySelectorAll(".photo[data-sensor]").forEach((photo) => {
             photo.appendChild(toolbox("div", [button("◀", TEXTS.before, "tile-up"),
-                button("▶", TEXTS.after, "tile-down"), button("✕", TEXTS.hide, "tile-hide")]));
+                button("▶", TEXTS.after, "tile-down"), button("✕", TEXTS.hide, "tile-hide"),
+                sizeSelect("photo-own-size", TEXTS.ownSize, TEXTS.ownSizes)]));
             syncTile(photo);
         });
+        syncPhotoSizes();
         refreshSelects();
     }
 
@@ -534,10 +562,23 @@
             moveTile(select.closest(".tile"), select.value);
             refreshSelects();
         } else if (event.target.classList.contains("photo-size")) {
+            // All the photos at this size, their own sizes forgotten
             prefs.photoSize = event.target.value;
             if (prefs.photoSize === "medium") {
                 delete prefs.photoSize;
             }
+            delete prefs.photoSizes;
+            save();
+            syncPhotoSizes();
+        } else if (event.target.classList.contains("photo-own-size")) {
+            const name = event.target.closest(".photo").dataset.sensor;
+            const sizes = Object.assign({}, prefs.photoSizes);
+            if (event.target.value === allPhotosSize()) {
+                delete sizes[name];
+            } else {
+                sizes[name] = event.target.value;
+            }
+            prefs.photoSizes = sizes;
             save();
         }
     });

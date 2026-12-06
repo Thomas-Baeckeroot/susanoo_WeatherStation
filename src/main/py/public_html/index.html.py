@@ -8,7 +8,7 @@ migration 008), and the latest picture of each camera.
 Kept light for the Raspberry Pis: one process, a few indexed queries, CSS and JavaScript written into the page
 (html/home.css, html/home.js: no link to create in the web root, no extra request). The pictures load first; the
 thumbnails then come in one request (thumbnails.json) for the tiles shown, drawn by the server as graph.svg's.
-Each visitor may reorder, fold or hide groups, tiles and photos, choose the size of the photos, move tiles to other
+Each visitor may reorder, fold or hide groups, tiles and photos, choose the size of each photo, move tiles to other
 groups and create their own groups (e.g. "Favoris"): kept in their browser (localStorage), never sent to the server. Order, folding and hiding are CSS
 rules written before the first paint (BOOT_SCRIPT); moves and groups are done by html/home.js at the end of the
 page, the blocks hidden until then.
@@ -82,11 +82,19 @@ BOOT_SCRIPT = r"""(function () {
             var item = "[data-sensor=" + quote(name) + "]";
             rules.push(item + "{display:none}", ".editing " + item + "{display:block;opacity:.45}");
         });
-        // Smallest width of a photo's column: from several photos per row to one, the whole width
-        var size = {small: "10em", large: "34em", full: "100%"}[prefs.photoSize];
-        if (size) {
-            rules.push(".photos{grid-template-columns:repeat(auto-fill,minmax(min(100%," + size + "),1fr))}");
+        // Size of the photos: of all (default medium, html/home.css), then of each one; each grows to fill its row,
+        // up to its size's largest width
+        var sizes = {small: "1 1 10em;max-width:14em", medium: "1 1 22em;max-width:30em",
+                     large: "1 1 34em;max-width:48em", full: "1 1 100%;max-width:none"};
+        if (sizes[prefs.photoSize]) {
+            rules.push(".photo{flex:" + sizes[prefs.photoSize] + "}");
         }
+        var photoSizes = prefs.photoSizes && typeof prefs.photoSizes === "object" ? prefs.photoSizes : {};
+        Object.keys(photoSizes).forEach(function (name) {
+            if (sizes[photoSizes[name]]) {
+                rules.push(".photo[data-sensor=" + quote(name) + "]{flex:" + sizes[photoSizes[name]] + "}");
+            }
+        });
         var folded = prefs.folded || {};
         Object.keys(folded).forEach(function (key) {
             var block = ".block[data-block=" + quote(key) + "]";

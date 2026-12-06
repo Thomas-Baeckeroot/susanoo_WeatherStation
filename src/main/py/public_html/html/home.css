@@ -181,9 +181,11 @@ header.top h1 {
     width: 100%;
     height: 40px;
 }
+/* Photos of any size side by side (chosen by the visitor: see BOOT_SCRIPT of index.html.py), medium by default */
 .photos {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22em), 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
     gap: 8px;
 }
 /* Phones: two tiles per row, the whole width */
@@ -197,6 +199,9 @@ header.top h1 {
 }
 .photo {
     order: 1000;
+    flex: 1 1 22em;
+    max-width: 30em;
+    min-width: 0;
     position: relative;
     margin: 0;
     background: var(--card);
@@ -258,7 +263,10 @@ img.loading {
 .editing .photo .tools {
     position: absolute;
     top: 6px;
+    left: 6px;
     right: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
 }
 .editing .photo {
     outline: 2px dashed #9aa3b5;
@@ -267,7 +275,7 @@ img.loading {
 .editing .photo a {
     pointer-events: none;
 }
-.editing .tools .photo-size {
+.editing .tools .photo-size, .editing .tools .photo-own-size {
     font-size: 0.85em;
 }
 .editing .tools .group-select {
