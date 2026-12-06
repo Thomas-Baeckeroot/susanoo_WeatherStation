@@ -19,11 +19,17 @@ import time
 NICE_STEPS = (60, 120, 180, 300, 600, 900, 1200, 1800, 3600, 7200, 10800, 86400)
 # A line is broken between two buckets further apart than this (and 3 buckets): a sensor or a sync outage
 GAP_SECONDS = 600
+# Or 3 measures, for a sensor measured less often than its buckets (see measure_interval()), its usual time
+# between measures counted from MIN_GAPS gaps and up to MAX_MEASURE_INTERVAL: a few buckets far apart are
+# outages, not a slow sensor
+MIN_GAPS = 3
+MAX_MEASURE_INTERVAL = 3600
 # Longer periods are read in chunks: past about a month, MariaDB reads every index entry of the sensor
 # ('ref' access) instead of the time range, e.g. 9 s instead of 4.7 s for a year on a Pi 4
 CHUNK_SECONDS = 30 * 86400
 # Buckets of a day or more only use one measure per SAMPLE_SECONDS (about 10 times fewer rows to read):
-# enough for daily average, min and max. Measures are taken at any second of their minute
+# enough for daily average, min and max. Measures are taken at any second of their minute; the WeatherLink
+# cloud's records are at whole multiples of their interval (5 or 15 min): every other one is kept
 SAMPLE_SECONDS = 600
 
 # Series colours: same palette as html/graph.js
@@ -212,7 +218,7 @@ def graph_settings(curs, sensor):
             if (getattr(error, "args", None) or (None,))[0] not in MISSING_SCHEMA_ERRORS:
                 raise
             log.warning("Graph settings: migration %s not applied? %s",
-                        "005" if kind_column != "NULL" else "004", error)
+                        "004 or 005" if kind_column != "NULL" else "004", error)
     if rows is None:
         return GraphSettings(None, [], None)
     min_range = number_or_none(rows[0][0]) if rows else None
@@ -246,10 +252,11 @@ def bucket_time(bucket, step, start, end):
 
 
 def measure_interval(buckets):
-    """Usual time between two buckets: the median one. Above the bucket duration for a sensor measured less
-    often than its buckets, e.g. a station read from the cloud every 15 min, in buckets of 2 min."""
+    """Usual time between two buckets: the lower median one, at most MAX_MEASURE_INTERVAL; 0 with fewer than
+    MIN_GAPS gaps (too few for a usual one: an outage could be it). Above the bucket duration for a sensor
+    measured less often than its buckets, e.g. a station read from the cloud every 15 min, in buckets of 2 min."""
     gaps = sorted(second[0] - first[0] for first, second in zip(buckets, buckets[1:]))
-    return gaps[len(gaps) // 2] if gaps else 0
+    return min(gaps[(len(gaps) - 1) // 2], MAX_MEASURE_INTERVAL) if len(gaps) >= MIN_GAPS else 0
 
 
 def segments(buckets, step):
@@ -427,7 +434,8 @@ def time_ticks(start, end, max_ticks):
 
 
 def compass_ticks(plot_height):
-    """Values of the scale of directions: every 45° when there is room for their labels, else every 90°."""
+    """Values of the scale of directions: every 45° when there is room for their labels (9 labels of 11 px, 20 px
+    each), else every 90°."""
     return list(range(0, 361, 45 if plot_height >= 9 * 20 else 90))
 
 

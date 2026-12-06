@@ -100,6 +100,17 @@ class SegmentsTest(unittest.TestCase):
         missing = [b for b in buckets if not 1764003600 <= b[0] < 1764003600 + 3600]  # 4 records missing
         self.assertEqual(2, len(chart.segments(missing, 120)))
         self.assertEqual(0, chart.measure_interval(buckets[:1]))
+        self.assertEqual(0, chart.measure_interval(buckets[:3]))  # 2 gaps: too few for a usual one
+
+    def test_outage_not_taken_for_a_slow_sensor(self):
+        # A sensor back after a 20 h outage, in the 24 h view: its 3 buckets are not a sensor measured every 20 h
+        start = 1764000000
+        buckets = [(start, 1.0, 1.0, 1.0, 1), (start + 120, 1.0, 1.0, 1.0, 1), (start + 72000, 1.0, 1.0, 1.0, 1)]
+        self.assertEqual([2, 1], [len(run) for run in chart.segments(buckets, 120)])
+        # Outages as many as the usual gaps: lower median, and at most MAX_MEASURE_INTERVAL
+        buckets.append((start + 72000 + 30000, 1.0, 1.0, 1.0, 1))
+        self.assertEqual(chart.MAX_MEASURE_INTERVAL, chart.measure_interval(buckets))
+        self.assertEqual([2, 1, 1], [len(run) for run in chart.segments(buckets, 120)])
 
 
 class NiceTicksTest(unittest.TestCase):

@@ -38,6 +38,7 @@ SENSORS = [
 
 class Cursor:
     without_migration_005 = False
+    wind_dir = 337.0
 
     def __init__(self):
         self.rows = []
@@ -45,7 +46,7 @@ class Cursor:
     def execute(self, sql, params=()):
         sql % tuple(repr(param) for param in params)  # as pymysql does: a lone '%' in the SQL would fail
         if "MAX(epochtimestamp)" in sql:
-            self.rows = [(b"temp_ext", NOW - 60, 12.3), (b"wind_dir", NOW - 60, 337.0)]
+            self.rows = [(b"temp_ext", NOW - 60, 12.3), (b"wind_dir", NOW - 60, Cursor.wind_dir)]
         elif sql.lstrip().startswith("SELECT  name, priority"):
             self.rows = SENSORS
         elif sql.startswith("SELECT name FROM sensors WHERE graph_kind = %s"):
@@ -112,6 +113,17 @@ class IndexTest(unittest.TestCase):
             Cursor.without_migration_005 = False
         self.assertNotIn("Exception", page)
         self.assertIn(">337.0 °</td>", page)
+        self.assertIn("12.3 °C", page)
+
+    def test_direction_without_value(self):
+        # A NULL measure (the column allows it, e.g. copied from a remote station) does not break the page
+        try:
+            Cursor.wind_dir = None
+            page = self.page()
+        finally:
+            Cursor.wind_dir = 337.0
+        self.assertNotIn("Exception", page)
+        self.assertIn(">None °</td>", page)
         self.assertIn("12.3 °C", page)
 
     def test_values_from_the_database_are_escaped(self):

@@ -152,7 +152,7 @@ try:
                 sensor_list =\
                     sensor_list + \
                     "</td>\n\t<td style=\"text-align: center;" + \
-                    style_value + "\">" + (chart.format_direction(value) if sensor_name in directions else
+                    style_value + "\">" + (chart.format_direction(value) if sensor_name in directions and value is not None else
                                             str(value) + " " + escape_html(unit or "")) + "</td>\n" + \
                     "\t<td style=\"text-align: center;font-size: x-small;\">" + \
                     date_str + \

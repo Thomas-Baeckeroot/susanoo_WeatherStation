@@ -202,15 +202,19 @@ function timeTicks(start, end, maxTicks) {
     return ticks;
 }
 
-// Usual time between two buckets (the median one), as chart.measure_interval(): above the bucket duration for a
-// sensor measured less often than its buckets (e.g. a station read from the cloud every 15 min, buckets of 2 min)
+// Usual time between two buckets, as chart.measure_interval(): the lower median gap, at most MAX_MEASURE_INTERVAL,
+// 0 with fewer than MIN_GAPS gaps (an outage could be it). Above the bucket duration for a sensor measured less
+// often than its buckets (e.g. a station read from the cloud every 15 min, buckets of 2 min)
+const MIN_GAPS = 3;
+const MAX_MEASURE_INTERVAL = 3600;
+
 function measureInterval(buckets) {
     const gaps = [];
     for (let i = 1; i < buckets.length; i++) {
         gaps.push(buckets[i][0] - buckets[i - 1][0]);
     }
     gaps.sort((a, b) => a - b);
-    return gaps.length ? gaps[gaps.length >> 1] : 0;
+    return gaps.length >= MIN_GAPS ? Math.min(gaps[(gaps.length - 1) >> 1], MAX_MEASURE_INTERVAL) : 0;
 }
 
 function segments(buckets, step) {
@@ -254,7 +258,8 @@ function render() {
     const direction = isDirection(data.sensor);
     let scale;
     if (direction) {
-        // Fixed compass scale, every 45° when there is room for the labels (as chart.compass_ticks)
+        // Fixed compass scale, every 45° when there is room for the 9 labels, as chart.compass_ticks() (whose
+        // labels are 11 px: 20 px each there, 22 px here)
         const step = plot.h >= 9 * 22 ? 45 : 90;
         scale = {ticks: [], step};
         for (let value = 0; value <= 360; value += step) {
