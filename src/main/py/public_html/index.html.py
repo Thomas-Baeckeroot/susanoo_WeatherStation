@@ -8,8 +8,10 @@ migration 008), and the latest picture of each camera.
 Kept light for the Raspberry Pis: one process, a few indexed queries, CSS and JavaScript written into the page
 (html/home.css, html/home.js: no link to create in the web root, no extra request). The pictures load first; the
 thumbnails then come in one request (thumbnails.json) for the tiles shown, drawn by the server as graph.svg's.
-Each visitor may reorder, fold or hide groups and tiles: kept in their browser (localStorage), applied in CSS
-before the first paint (BOOT_SCRIPT), never sent to the server.
+Each visitor may reorder, fold or hide groups and tiles, move tiles to other groups and create their own groups
+(e.g. "Favoris"): kept in their browser (localStorage), never sent to the server. Order, folding and hiding are CSS
+rules written before the first paint (BOOT_SCRIPT); moves and groups are done by html/home.js at the end of the
+page, the blocks hidden until then.
 """
 
 import calendar
@@ -87,9 +89,19 @@ BOOT_SCRIPT = r"""(function () {
         });
         return rules.join("\n");
     }
+    var prefs = load();
     var style = document.createElement("style");
-    style.textContent = css(load());
+    style.textContent = css(prefs);
     document.head.appendChild(style);
+    var moved = prefs.moved && typeof prefs.moved === "object" ? Object.keys(prefs.moved).length : 0;
+    if (moved || (Array.isArray(prefs.groups) && prefs.groups.length)) {
+        // Tiles moved or groups of the visitor: put in place by html/home.js, at the end of the page
+        var root = document.documentElement;
+        root.classList.add("arranging");
+        setTimeout(function () {
+            root.classList.remove("arranging");
+        }, 1000);
+    }
     window.susanooHome = {KEY: KEY, load: load, css: css, style: style};
 })();"""
 

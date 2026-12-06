@@ -9,8 +9,15 @@
         customise: "Personnaliser",
         done: "Terminé",
         reset: "Réinitialiser",
-        hint: "Déplacez les groupes et les capteurs, masquez ceux qui ne vous intéressent pas ; un clic sur le nom " +
-            "d'un groupe le replie. Ces choix restent dans ce navigateur.",
+        hint: "Déplacez les groupes et les capteurs, changez un capteur de groupe (son menu) ou créez vos groupes, " +
+            "masquez ceux qui ne vous intéressent pas ; un clic sur le nom d'un groupe le replie. Ces choix restent " +
+            "dans ce navigateur.",
+        newGroup: "Nouveau groupe (ex. Favoris)",
+        create: "Créer le groupe",
+        groupName: "Nom du groupe",
+        deleteGroup: "Supprimer le groupe (ses capteurs retournent dans leur groupe)",
+        emptyGroup: "Groupe vide : choisissez-le dans le menu d'un capteur pour l'y mettre.",
+        group: "Groupe du capteur",
         up: "Monter le groupe",
         down: "Descendre le groupe",
         before: "Déplacer avant",
@@ -153,10 +160,181 @@
     }
     setTimeout(startThumbnails, 5000);
 
-    // ---- Folding, customisation ----
+    // ---- Groups of the visitor, tiles moved between groups ----
+    // Done here, before the page is shown: BOOT_SCRIPT hides the blocks ("arranging") while there is something to
+    // move, for 1 s at most. Each tile remembers its group and place in the page (data-home, data-index): a tile
+    // goes back there when its group is deleted or the choices are reset.
 
-    blocks().forEach(syncBlock);
-    tiles().forEach(syncTile);
+    const blockByKey = (key) => blocks().find((block) => block.dataset.block === key);
+    const groupBlocks = () => blocks().filter((block) => block.querySelector(".tiles"));
+    tiles().forEach((tile, index) => {
+        tile.dataset.home = tile.closest(".block").dataset.block;
+        tile.dataset.index = String(index);
+    });
+
+    function placeTile(tile, block) {
+        // Among the tiles of the block, in the order of the page (priority): the visitor may reorder them after
+        const list = block.querySelector(".tiles");
+        const index = Number(tile.dataset.index);
+        const next = Array.from(list.children).find((other) => other !== tile && Number(other.dataset.index) > index);
+        list.insertBefore(tile, next || null);
+    }
+
+    function customGroups() {
+        return (Array.isArray(prefs.groups) ? prefs.groups : []).filter((group) => group &&
+            typeof group.key === "string" && group.key.indexOf("u:") === 0 && typeof group.label === "string");
+    }
+
+    function createBlock(group) {
+        const block = document.createElement("section");
+        block.className = "block custom";
+        block.dataset.block = group.key;
+        const title = document.createElement("h2");
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "toggle";
+        toggle.textContent = group.label;
+        const count = document.createElement("span");
+        count.className = "count";
+        title.append(toggle, count);
+        const content = document.createElement("div");
+        content.className = "content";
+        const list = document.createElement("div");
+        list.className = "tiles";
+        content.appendChild(list);
+        block.append(title, content);
+        blocksElement.appendChild(block);
+        if (editBar.childElementCount) {
+            addBlockTools(block);
+        }
+        return block;
+    }
+
+    function refreshBlocks() {
+        // A group without tiles, or with hidden ones only, is not shown (except while customising); the number of
+        // its tiles shown when folded
+        groupBlocks().forEach((block) => {
+            const all = tiles(block);
+            const visible = all.filter((tile) => !isHidden(tile)).length;
+            block.classList.toggle("empty", !all.length);
+            block.classList.toggle("all-hidden", all.length > 0 && !visible);
+            const count = block.querySelector("h2 .count");
+            if (count) {
+                count.textContent = String(visible);
+            }
+        });
+    }
+
+    function arrange() {
+        customGroups().forEach(createBlock);
+        const moved = prefs.moved && typeof prefs.moved === "object" ? prefs.moved : {};
+        tiles().forEach((tile) => {
+            const block = blockByKey(moved[tile.dataset.sensor]);
+            if (block && block.querySelector(".tiles")) {
+                placeTile(tile, block);
+            }
+        });
+        blocks().forEach(syncBlock);
+        tiles().forEach(syncTile);
+        refreshBlocks();
+        root.classList.remove("arranging");
+    }
+
+    arrange();
+
+    function moveTile(tile, key) {
+        const block = blockByKey(key);
+        if (!block || block === tile.closest(".block")) {
+            return;
+        }
+        const name = tile.dataset.sensor;
+        placeTile(tile, block);
+        const moved = Object.assign({}, prefs.moved);
+        if (key === tile.dataset.home) {
+            delete moved[name];
+        } else {
+            moved[name] = key;
+        }
+        prefs.moved = moved;
+        // Out of the order saved for its former group; at the end of the one of its new group, if it has one
+        const order = {};
+        Object.keys(prefs.tiles || {}).forEach((group) => {
+            order[group] = (prefs.tiles[group] || []).filter((sensor) => sensor !== name);
+        });
+        if (order[key]) {
+            order[key].push(name);
+        }
+        prefs.tiles = order;
+        save();
+        refreshBlocks();
+        loadThumbnails();
+    }
+
+    function addGroup(label) {
+        label = label.trim().slice(0, 40);
+        if (!label) {
+            return;
+        }
+        const key = "u:" + Date.now().toString(36);
+        prefs.groups = customGroups().concat([{key, label}]);
+        // At the top: the reason to create a group is usually favourites
+        prefs.blocks = [key].concat(shown(blocks()).map((block) => block.dataset.block));
+        save();
+        createBlock({key, label});
+        refreshBlocks();
+        refreshSelects();
+        window.scrollTo({top: 0});
+    }
+
+    function renameGroup(block, label) {
+        label = label.trim().slice(0, 40);
+        if (!label) {
+            return;
+        }
+        prefs.groups = customGroups().map((group) => group.key === block.dataset.block ? {key: group.key, label} : group);
+        block.querySelector("h2 .toggle").textContent = label;
+        save();
+        refreshSelects();
+    }
+
+    function removeGroup(block) {
+        const key = block.dataset.block;
+        tiles(block).forEach((tile) => placeTile(tile, blockByKey(tile.dataset.home)));
+        const moved = Object.assign({}, prefs.moved);
+        Object.keys(moved).forEach((name) => {
+            if (moved[name] === key) {
+                delete moved[name];
+            }
+        });
+        prefs.moved = moved;
+        prefs.groups = customGroups().filter((group) => group.key !== key);
+        prefs.blocks = (prefs.blocks || []).filter((other) => other !== key);
+        ["tiles", "folded"].forEach((name) => {
+            if (prefs[name]) {
+                prefs[name] = Object.assign({}, prefs[name]);
+                delete prefs[name][key];
+            }
+        });
+        block.remove();
+        save();
+        refreshBlocks();
+        refreshSelects();
+        loadThumbnails();
+    }
+
+    function resetAll() {
+        tiles().forEach((tile) => placeTile(tile, blockByKey(tile.dataset.home)));
+        blocks().filter((block) => block.classList.contains("custom")).forEach((block) => block.remove());
+        prefs = {};
+        save();
+        blocks().forEach(syncBlock);
+        tiles().forEach(syncTile);
+        refreshBlocks();
+        refreshSelects();
+        loadThumbnails();
+    }
+
+    // ---- Folding, order, hidden tiles ----
 
     function move(list, element, delta) {
         const from = list.indexOf(element);
@@ -182,8 +360,11 @@
             if (move(list, block, action === "block-up" ? -1 : 1)) {
                 prefs.blocks = list.map((element) => element.dataset.block);
                 save();
+                refreshSelects();
                 block.scrollIntoView({block: "nearest"});
             }
+        } else if (action === "block-delete") {
+            removeGroup(block);
         } else if (action === "tile-up" || action === "tile-down") {
             const list = shown(tiles(block));
             if (move(list, tile, action === "tile-up" ? -1 : 1)) {
@@ -198,8 +379,11 @@
             prefs.hidden = hidden;
             save();
             syncTile(tile);
+            refreshBlocks();
         }
     }
+
+    // ---- Customisation tools (built at the first use of "Personnaliser") ----
 
     function button(text, title, action) {
         const element = document.createElement("button");
@@ -211,24 +395,93 @@
         return element;
     }
 
-    function toolbox(tag, buttons) {
+    function textInput(className, label, value) {
+        const element = document.createElement("input");
+        element.type = "text";
+        element.maxLength = 40;
+        element.className = className;
+        element.value = value || "";
+        element.setAttribute("aria-label", label);
+        return element;
+    }
+
+    function toolbox(tag, items) {
         const element = document.createElement(tag);
         element.className = "tools";
-        buttons.forEach((item) => element.appendChild(item));
+        items.forEach((item) => element.appendChild(item));
         return element;
+    }
+
+    function addBlockTools(block) {
+        const custom = block.classList.contains("custom");
+        const items = [];
+        if (custom) {
+            const name = textInput("group-name", TEXTS.groupName, block.querySelector("h2 .toggle").textContent);
+            name.addEventListener("change", () => renameGroup(block, name.value));
+            items.push(name);
+        }
+        items.push(button("▲", TEXTS.up, "block-up"), button("▼", TEXTS.down, "block-down"));
+        if (custom) {
+            items.push(button("✕", TEXTS.deleteGroup, "block-delete"));
+        }
+        block.querySelector("h2").appendChild(toolbox("span", items));
+        const list = block.querySelector(".tiles");
+        if (list) {
+            const hint = document.createElement("p");
+            hint.className = "empty-hint";
+            hint.textContent = TEXTS.emptyGroup;
+            list.parentNode.insertBefore(hint, list);
+        }
+    }
+
+    function addTileTools(tile) {
+        const select = document.createElement("select");
+        select.className = "group-select";
+        select.title = TEXTS.group;
+        select.setAttribute("aria-label", TEXTS.group);
+        tile.appendChild(toolbox("div", [button("◀", TEXTS.before, "tile-up"), button("▶", TEXTS.after, "tile-down"),
+            button("✕", TEXTS.hide, "tile-hide"), select]));
+        syncTile(tile);
+    }
+
+    function refreshSelects() {
+        // The groups in the order they are shown, as the choices of each tile's menu
+        const groups = shown(groupBlocks()).map((block) => [block.dataset.block,
+            block.querySelector("h2 .toggle").textContent]);
+        tiles().forEach((tile) => {
+            const select = tile.querySelector(".group-select");
+            if (!select) {
+                return;
+            }
+            select.textContent = "";
+            groups.forEach(([key, label]) => {
+                const option = document.createElement("option");
+                option.value = key;
+                option.textContent = label;
+                select.appendChild(option);
+            });
+            select.value = tile.closest(".block").dataset.block;
+        });
     }
 
     function buildTools() {
         const hint = document.createElement("span");
         hint.textContent = TEXTS.hint;
-        editBar.append(hint, button(TEXTS.reset, TEXTS.reset, "reset"), button(TEXTS.done, TEXTS.done, "done"));
-        blocks().forEach((block) => block.querySelector("h2").appendChild(toolbox("span", [
-            button("▲", TEXTS.up, "block-up"), button("▼", TEXTS.down, "block-down")])));
-        tiles().forEach((tile) => {
-            tile.appendChild(toolbox("div", [button("◀", TEXTS.before, "tile-up"),
-                button("▶", TEXTS.after, "tile-down"), button("✕", TEXTS.hide, "tile-hide")]));
-            syncTile(tile);
+        const name = textInput("new-group", TEXTS.newGroup);
+        name.placeholder = TEXTS.newGroup;
+        name.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+                addGroup(name.value);
+                name.value = "";
+            }
         });
+        const create = document.createElement("span");
+        create.className = "create";
+        create.append(name, button(TEXTS.create, TEXTS.create, "create"));
+        editBar.append(hint, create, button(TEXTS.reset, TEXTS.reset, "reset"), button(TEXTS.done, TEXTS.done, "done"));
+        blocks().forEach(addBlockTools);
+        tiles().forEach(addTileTools);
+        refreshSelects();
     }
 
     function setEditing(editing) {
@@ -248,15 +501,23 @@
             act(target.dataset.action, target);
         }
     });
+    blocksElement.addEventListener("change", (event) => {
+        const select = event.target.closest(".group-select");
+        if (select) {
+            moveTile(select.closest(".tile"), select.value);
+            refreshSelects();
+        }
+    });
     editBar.addEventListener("click", (event) => {
         const target = event.target.closest("button");
-        if (target && target.dataset.action === "reset") {
-            prefs = {};
-            save();
-            blocks().forEach(syncBlock);
-            tiles().forEach(syncTile);
-            loadThumbnails();
-        } else if (target && target.dataset.action === "done") {
+        const action = target && target.dataset.action;
+        if (action === "create") {
+            const name = editBar.querySelector(".new-group");
+            addGroup(name.value);
+            name.value = "";
+        } else if (action === "reset") {
+            resetAll();
+        } else if (action === "done") {
             setEditing(false);
         }
     });

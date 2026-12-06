@@ -192,6 +192,8 @@ class IndexTest(unittest.TestCase):
         page = self.page()
         # The visitor's choices applied before the first paint, then the page's script: no file to link
         self.assertIn("window.susanooHome", page)
+        self.assertIn('classList.add("arranging")', page)  # blocks hidden while tiles are moved between groups
+        self.assertIn("function moveTile", page)
         self.assertIn("function loadThumbnails", page)
         self.assertEqual(2, page.count("<script>"))
         self.assertEqual(2, page.count("</script>"))  # none closed early by the scripts' text

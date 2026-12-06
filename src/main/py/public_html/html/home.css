@@ -248,7 +248,14 @@ img.loading {
 .editing .tile .tools {
     position: absolute;
     top: 3px;
+    left: 3px;
     right: 3px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.editing .tools .group-select {
+    width: 100%;
+    font-size: 0.8em;
 }
 .editing .tile {
     outline: 2px dashed #9aa3b5;
@@ -256,7 +263,7 @@ img.loading {
 }
 .editing .tile-link {
     pointer-events: none;
-    padding-top: 30px;
+    padding-top: 58px;
 }
 .editing .tile.hidden {
     opacity: 0.45;
@@ -274,6 +281,49 @@ img.loading {
     border-radius: 8px;
     padding: 8px 10px;
     margin-bottom: 10px;
+}
+.edit-bar .create {
+    display: inline-flex;
+    gap: 6px;
+}
+.editing input[type="text"] {
+    font: inherit;
+    font-size: 0.95em;
+    padding: 4px 8px;
+    border: 1px solid #9aa3b5;
+    border-radius: 6px;
+}
+.editing .group-name {
+    font-weight: 600;
+    width: 10em;
+}
+/* Groups of the visitor: named in an input while customising */
+.editing .block.custom h2 .toggle {
+    display: none;
+}
+/* A group left without tiles (moved to others), or with hidden ones only: shown while customising */
+.block.empty, .block.all-hidden {
+    display: none;
+}
+.editing .block.empty, .editing .block.all-hidden {
+    display: block;
+}
+.empty-hint {
+    display: none;
+    margin: 0;
+    padding: 10px;
+    max-width: 22em;
+    border: 1px dashed #9aa3b5;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 0.9em;
+}
+.editing .block.empty .empty-hint {
+    display: block;
+}
+/* Tiles moved between groups by the visitor: the blocks hidden until html/home.js has moved them (1 s at most) */
+.arranging #blocks {
+    visibility: hidden;
 }
 [hidden] {
     display: none !important;
