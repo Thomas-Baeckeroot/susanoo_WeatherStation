@@ -13,20 +13,20 @@
 SET NAMES utf8mb4;
 
 INSERT IGNORE INTO sensors (name, priority, sensor_label, decimals, cumulative, unit, consolidated, sensor_type) VALUES
-    ('dv_temp',  89, 'Température (Davis)',                    1, 0, '°C',   '900', 'weatherlink:davis:temp'),
-    ('dv_press', 79, 'Pression atmosphérique (Davis)',         1, 0, 'hPa',  '900', 'weatherlink:davis:bar_sea_level'),
-    ('dv_solar', 69, 'Rayonnement solaire (Davis)',            0, 0, 'W/m²', '900', 'weatherlink:davis:solar_rad'),
-    ('dv_wind',  68, 'Vent moyen sur 10 min (Davis)',          0, 0, 'km/h', '900', 'weatherlink:davis:wind_speed_avg_last_10_min'),
-    ('dv_gust',  67, 'Rafale max sur 10 min (Davis)',          0, 0, 'km/h', '900', 'weatherlink:davis:wind_speed_hi_last_10_min'),
-    ('dv_wdir',  66, 'Direction du vent (Davis)',              0, 0, '°',    '900', 'weatherlink:davis:wind_dir_scalar_avg_last_10_min'),
-    ('dv_rain',  65, 'Pluie depuis minuit (Davis)',            1, 1, 'mm',   '900', 'weatherlink:davis:rainfall_day_mm'),
-    ('dv_hum',   64, 'Humidité (Davis)',                       0, 0, '%',    '900', 'weatherlink:davis:hum'),
-    ('dv_uv',    63, 'Indice UV (Davis)',                      1, 0, '',     '900', 'weatherlink:davis:uv_index'),
-    ('dv_tin',   30, 'Température intérieure (console Davis)', 1, 0, '°C',   '900', 'weatherlink:davis:temp_in'),
-    ('dv_batt',  14, 'Batterie de la console Davis',           0, 0, '%',    '900', 'weatherlink:davis:battery_percent'),
-    ('dv_dew',    9, 'Point de rosée (Davis)',                 1, 0, '°C',   '900', 'weatherlink:davis:dew_point'),
-    ('dv_rrate',  8, 'Intensité de pluie max sur 15 min (Davis)', 1, 0, 'mm/h', '900', 'weatherlink:davis:rain_rate_hi_last_15_min_mm'),
-    ('dv_hin',    7, 'Humidité intérieure (console Davis)',    0, 0, '%',    '900', 'weatherlink:davis:hum_in');
+    ('dv_temp',  89, 'Temperature (Davis)',                    1, 0, '°C',   '900', 'weatherlink:davis:temp'),
+    ('dv_press', 79, 'Atmospheric pressure (Davis)',           1, 0, 'hPa',  '900', 'weatherlink:davis:bar_sea_level'),
+    ('dv_solar', 69, 'Solar radiation (Davis)',                0, 0, 'W/m²', '900', 'weatherlink:davis:solar_rad'),
+    ('dv_wind',  68, 'Mean wind over 10 min (Davis)',          0, 0, 'km/h', '900', 'weatherlink:davis:wind_speed_avg_last_10_min'),
+    ('dv_gust',  67, 'Max gust over 10 min (Davis)',           0, 0, 'km/h', '900', 'weatherlink:davis:wind_speed_hi_last_10_min'),
+    ('dv_wdir',  66, 'Wind direction (Davis)',                 0, 0, '°',    '900', 'weatherlink:davis:wind_dir_scalar_avg_last_10_min'),
+    ('dv_rain',  65, 'Rain since midnight (Davis)',            1, 1, 'mm',   '900', 'weatherlink:davis:rainfall_day_mm'),
+    ('dv_hum',   64, 'Humidity (Davis)',                       0, 0, '%',    '900', 'weatherlink:davis:hum'),
+    ('dv_uv',    63, 'UV index (Davis)',                       1, 0, '',     '900', 'weatherlink:davis:uv_index'),
+    ('dv_tin',   30, 'Indoor temperature (Davis console)',     1, 0, '°C',   '900', 'weatherlink:davis:temp_in'),
+    ('dv_batt',  14, 'Davis console battery',                  0, 0, '%',    '900', 'weatherlink:davis:battery_percent'),
+    ('dv_dew',    9, 'Dew point (Davis)',                      1, 0, '°C',   '900', 'weatherlink:davis:dew_point'),
+    ('dv_rrate',  8, 'Max rain rate over 15 min (Davis)', 1, 0, 'mm/h', '900', 'weatherlink:davis:rain_rate_hi_last_15_min_mm'),
+    ('dv_hin',    7, 'Indoor humidity (Davis console)',        0, 0, '%',    '900', 'weatherlink:davis:hum_in');
 
 -- Graph settings (migrations 004 to 007: run bin/db_migrate.sh first), as for the other outdoor temperature
 -- and pressure
