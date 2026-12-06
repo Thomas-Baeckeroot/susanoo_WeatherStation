@@ -90,6 +90,17 @@ class SegmentsTest(unittest.TestCase):
     def test_gap_threshold_grows_with_buckets(self):
         self.assertEqual(3 * DAY, chart.gap_threshold(DAY))
 
+    def test_sensor_measured_less_often_than_its_buckets(self):
+        # A station read from the cloud: a record per 15 min, in buckets of 2 min (graph page, 24 h). A line,
+        # not a dot per record; broken over a gap of more than 3 records
+        records = [epoch // 120 * 120 for epoch in range(1764000000, 1764000000 + 6 * 3600, 900)]
+        buckets = [(epoch, 5.0, 5.0, 5.0, 1) for epoch in records]
+        self.assertIn(chart.measure_interval(buckets), (840, 960))  # gaps of 840 and 960 s
+        self.assertEqual(1, len(chart.segments(buckets, 120)))
+        missing = [b for b in buckets if not 1764003600 <= b[0] < 1764003600 + 3600]  # 4 records missing
+        self.assertEqual(2, len(chart.segments(missing, 120)))
+        self.assertEqual(0, chart.measure_interval(buckets[:1]))
+
 
 class NiceTicksTest(unittest.TestCase):
 
@@ -137,23 +148,30 @@ class GraphSettingsTest(unittest.TestCase):
         return Cursor()
 
     def test_min_range_and_bands_from_the_lowest(self):
-        rows = [(10, lower, upper, colour) for lower, upper, colour in self.BANDS]
-        self.assertEqual((10.0, self.BANDS), chart.graph_settings(self.cursor(rows), "temp_ext"))
+        rows = [(10, None, lower, upper, colour) for lower, upper, colour in self.BANDS]
+        self.assertEqual((10.0, self.BANDS, None), chart.graph_settings(self.cursor(rows), "temp_ext"))
 
     def test_sensor_without_settings(self):
         # LEFT JOIN: one row of NULLs for a sensor without colour scale; no row for an unknown sensor
-        self.assertEqual((20.0, []), chart.graph_settings(self.cursor([(20, None, None, None)]), "pressure"))
-        self.assertEqual((None, []), chart.graph_settings(self.cursor([(None, None, None, None)]), "lum_ext"))
-        self.assertEqual((None, []), chart.graph_settings(self.cursor([]), "nope"))
-        self.assertEqual((None, []), chart.graph_settings(self.cursor([(0, None, None, None)]), "x"))
-        self.assertEqual((None, []), chart.graph_settings(self.cursor([(-5, None, None, None)]), "x"))
+        self.assertEqual((20.0, [], None), chart.graph_settings(self.cursor([(20, None, None, None, None)]), "pressure"))
+        self.assertEqual((None, [], None), chart.graph_settings(self.cursor([(None,) * 5]), "lum_ext"))
+        self.assertEqual((None, [], None), chart.graph_settings(self.cursor([]), "nope"))
+        self.assertEqual((None, [], None), chart.graph_settings(self.cursor([(0, None, None, None, None)]), "x"))
+        self.assertEqual((None, [], None), chart.graph_settings(self.cursor([(-5, None, None, None, None)]), "x"))
+
+    def test_kind(self):
+        settings = chart.graph_settings(self.cursor([(None, "direction", None, None, None)]), "wind_dir")
+        self.assertEqual(chart.DIRECTION, settings.kind)
+        # An unknown kind (e.g. a typo, or one of a newer version): a line
+        self.assertIsNone(chart.graph_settings(self.cursor([(None, "rose", None, None, None)]), "x").kind)
 
     def test_invalid_bands_ignored(self):
         # The colour is written into the SVG and the page: only CSS colour syntax
-        rows = [(None, None, 0, 'red" onload="alert(1)'), (None, 0, 10, "url(javascript:x)"), (None, 30, 20, "red"),
-                (None, 10, 20, "rgba(255, 0, 0, 0.2)"), (None, 20, None, "LightYellow"), (None, None, None, "#abc")]
+        rows = [(None, None, None, 0, 'red" onload="alert(1)'), (None, None, 0, 10, "url(javascript:x)"),
+                (None, None, 30, 20, "red"), (None, None, 10, 20, "rgba(255, 0, 0, 0.2)"),
+                (None, None, 20, None, "LightYellow"), (None, None, None, None, "#abc")]
         self.assertEqual((None, [(10.0, 20.0, "rgba(255, 0, 0, 0.2)"), (20.0, None, "LightYellow"),
-                                 (None, None, "#abc")]),
+                                 (None, None, "#abc")], None),
                          chart.graph_settings(self.cursor(rows), "x"))
 
     def test_database_without_the_migration(self):
@@ -161,9 +179,25 @@ class GraphSettingsTest(unittest.TestCase):
             pass
         for code in (1054, 1146):  # unknown column, unknown table
             error = OperationalError(code, "Unknown column 's.graph_min_range' in 'field list'")
-            self.assertEqual((None, []), chart.graph_settings(self.cursor(error=error), "temp_ext"))
+            self.assertEqual((None, [], None), chart.graph_settings(self.cursor(error=error), "temp_ext"))
         with self.assertRaises(OperationalError):  # any other error is not hidden
             chart.graph_settings(self.cursor(error=OperationalError(2013, "Lost connection")), "temp_ext")
+
+    def test_database_without_migration_005(self):
+        # Migration 004 applied, not 005: its settings kept, drawn as a line
+        executed = []
+
+        class Cursor:
+            def execute(self, sql, params):
+                sql % tuple(repr(param) for param in params)
+                executed.append(sql)
+                if "graph_kind" in sql:
+                    raise RuntimeError(1054, "Unknown column 's.graph_kind' in 'field list'")
+
+            def fetchall(self):
+                return [(10, None, 0, 10, "#ddf2d6")]
+        self.assertEqual((10.0, [(0.0, 10.0, "#ddf2d6")], None), chart.graph_settings(Cursor(), "temp_ext"))
+        self.assertEqual(2, len(executed))
 
 
 class MinRangeTest(unittest.TestCase):
@@ -297,6 +331,96 @@ class FetchBucketsTest(unittest.TestCase):
         self.assertIn(len(executed), (13, 14, 15))  # 13 chunks, split where the clocks change
 
 
+class DirectionTest(unittest.TestCase):
+
+    def cursor(self, measures):
+        """Computes the SQL grouping of directions over [(epoch, degrees)], as MariaDB would."""
+        import math
+
+        class Cursor:
+            def execute(self, sql, params):
+                sql % tuple(repr(param) for param in params)
+                assert "AVG(COS(RADIANS(measure))), AVG(SIN(RADIANS(measure)))" in sql, sql
+                assert "MIN(" not in sql and "MAX(" not in sql
+                offset, step, _, low, high = params
+                groups = {}
+                for epoch, value in measures:
+                    if low <= epoch < high:
+                        groups.setdefault((epoch + offset) // step, []).append(math.radians(value))
+                self.rows = [(key, sum(map(math.cos, v)) / len(v), sum(map(math.sin, v)) / len(v), None, len(v))
+                             for key, v in sorted(groups.items())]
+
+            def fetchall(self):
+                return self.rows
+        return Cursor()
+
+    def test_mean_of_unit_vectors(self):
+        start = 1764000000 // 3600 * 3600
+        measures = [(start + 60, 350.0), (start + 120, 10.0),  # around the north: 0°, not 180°
+                    (start + 3600, 80.0), (start + 3660, 100.0), (start + 3720, 90.0),
+                    (start + 7200, 90.0), (start + 7260, 270.0)]  # opposite: no direction
+        buckets = chart.fetch_buckets(self.cursor(measures), "wind_dir", start, start + 3 * 3600, 3600,
+                                      kind=chart.DIRECTION)
+        self.assertEqual([start, start + 3600, start + 7200], [b[0] for b in buckets])
+        first, second, third = buckets
+        self.assertAlmostEqual(0.0, first[1] if first[1] < 180 else first[1] - 360, places=6)
+        self.assertEqual((first[1], first[1]), first[2:4])  # min = max = the direction
+        self.assertEqual(2, first[4])
+        self.assertAlmostEqual(math_cos(10), first[5])
+        self.assertAlmostEqual(90.0, second[1])
+        self.assertAlmostEqual(3, second[4])
+        self.assertLess(third[5], 1e-9)
+        for bucket in buckets:
+            self.assertTrue(0 <= bucket[1] < 360, bucket)
+
+    def test_local_day_merged_from_two_queries_as_vectors(self):
+        # Parts of a local day read by two queries (chunks): their vectors are merged, not their degrees
+        merged = chart.direction_bucket(chart.merge_vectors((0, math_cos(350), math_sin(350), None, 3),
+                                                            (0, math_cos(20), math_sin(20), None, 1)))
+        self.assertAlmostEqual(357.5, merged[1], places=0)
+        self.assertEqual(4, merged[4])
+
+    def test_compass_points(self):
+        self.assertEqual(["N", "N", "NNE", "E", "S", "O", "NNO", "N", "N"],
+                         [chart.compass_point(d) for d in (0, 11.2, 11.3, 90, 180, 270, 337, 349, 360)])
+        self.assertEqual("NO", chart.compass_point(-45))
+        self.assertEqual("NNO (337°)", chart.format_direction(337.0))
+        self.assertEqual("N (0°)", chart.format_direction(359.6))
+
+    def test_svg_dots_on_a_compass_scale(self):
+        start = 1764000000
+        buckets = [(start + i * 900, (i * 40.0) % 360, (i * 40.0) % 360, (i * 40.0) % 360, 1, 1.0 if i % 2 else 0.2)
+                   for i in range(96)]
+        for svg in (chart.sparkline_svg(buckets, start, start + DAY, 900, 100, 40, kind=chart.DIRECTION),
+                    chart.chart_svg(buckets, start, start + DAY, 900, 980, 392, unit="°", kind=chart.DIRECTION,
+                                    min_range=10, bands=[(None, None, "#abc")])):
+            root = parse_svg(svg)
+            self.assertIsNone(root.find(SVG + "polyline"))  # no line across the scale at each turn past north
+            self.assertIsNone(root.find(SVG + "polygon"))
+            circles = list(root.iter(SVG + "circle"))
+            self.assertEqual(96, len(circles))
+            opacities = {c.get("fill-opacity") for c in circles[:-1]}
+            self.assertEqual({"0.40", "1.00"}, opacities)  # paler where the directions spread out
+            height = float(root.get("height"))
+            self.assertTrue(all(0 <= float(c.get("cy")) <= height for c in circles))
+            self.assertFalse([r for r in root.iter(SVG + "rect") if r.get("fill") == "#abc"])  # no bands
+        labels = [t.text for t in root.iter(SVG + "text")]
+        self.assertEqual(["N", "NE", "E", "SE", "S", "SO", "O", "NO", "N"], [l for l in labels if not l[0].isdigit()])
+        self.assertNotIn("°", labels)
+        small = parse_svg(chart.chart_svg(buckets, start, start + DAY, 900, 300, 120, kind=chart.DIRECTION))
+        self.assertEqual(["N", "E", "S", "O", "N"], [t.text for t in small.iter(SVG + "text") if not t.text[0].isdigit()])
+
+
+def math_cos(degrees):
+    import math
+    return math.cos(math.radians(degrees))
+
+
+def math_sin(degrees):
+    import math
+    return math.sin(math.radians(degrees))
+
+
 class SvgTest(unittest.TestCase):
 
     def test_sparkline_is_small_valid_svg(self):
@@ -370,10 +494,13 @@ class SvgTest(unittest.TestCase):
 
 class FakeCursor:
     """Answers the few queries of graph.svg.py and measures.json.py."""
-    SENSORS = [(b"temp_ext", "Température", "°C", 1, 0), (b"pressure", "Pression", "hPa", 1, 0)]
+    SENSORS = [(b"temp_ext", "Température", "°C", 1, 0), (b"pressure", "Pression", "hPa", 1, 0),
+               (b"wind_dir", "Direction du vent", "°", 0, 0)]
     # graph_settings(): rows of the LEFT JOIN sensors / graph_colour_bands
-    SETTINGS = {"temp_ext": [(10, None, 0, "#dcedfb"), (10, 0, 10, "#ddf2d6"), (10, 20, None, "#fcf4c2")],
-                "pressure": [(20, None, None, None)]}
+    SETTINGS = {"temp_ext": [(10, None, None, 0, "#dcedfb"), (10, None, 0, 10, "#ddf2d6"),
+                             (10, None, 20, None, "#fcf4c2")],
+                "pressure": [(20, None, None, None, None)],
+                "wind_dir": [(None, "direction", None, None, None)]}
 
     def __init__(self, log):
         self.log = log
@@ -395,6 +522,9 @@ class FakeCursor:
             self.rows = [(1500000000,)]
         elif sql.startswith("SELECT epochtimestamp, measure"):
             self.rows = [(1764000000, 12.345678)]
+        elif "DIV" in sql and "RADIANS" in sql:  # directions: north, east components of their mean vector
+            offset, step, _, start, end = params
+            self.rows = [((epoch + offset) // step, -0.6, -0.6, None, 4) for epoch in range(start, end, step)]
         elif "DIV" in sql:
             offset, step, _, start, end = params
             self.rows = [((epoch + offset) // step, 12.345678, 11.0, 13.0, 15) for epoch in range(start, end, step)]
@@ -445,7 +575,7 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertIn("Content-Type: application/json", head)
         data = json.loads(body)
         self.assertEqual("pressure", data["sensor"]["name"])
-        self.assertEqual(["temp_ext", "pressure"], [s["name"] for s in data["sensors"]])
+        self.assertEqual(["temp_ext", "pressure", "wind_dir"], [s["name"] for s in data["sensors"]])
         self.assertEqual(900, data["step"])
         self.assertEqual(1764000000, data["start"])
         self.assertEqual(96, len(data["buckets"]))
@@ -453,6 +583,20 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertEqual([1764000000, 12.35], data["last"])
         self.assertEqual(20, data["sensor"]["min_range"])
         self.assertEqual([], data["sensor"]["bands"])
+        self.assertIsNone(data["sensor"]["kind"])
+
+    def test_measures_json_directions(self):
+        data = json.loads(self.run_script("measures.json", "sensor=wind_dir&end=1764086400&span=86400&points=96")[1])
+        self.assertEqual("direction", data["sensor"]["kind"])
+        # Mean vector (-0.6 north, -0.6 east): south-west, 225°, steadiness 0.85; min = max = the direction
+        self.assertEqual([1764000000, 225.0, 225.0, 225.0, 4, 0.85], data["buckets"][0])
+
+    def test_graph_svg_directions(self):
+        _, body = self.run_script("graph.svg", "sensor=wind_dir&maxepoch=1764086399&width=980")
+        root = parse_svg(body)
+        self.assertIsNone(root.find(SVG + "polyline"))
+        self.assertEqual(DAY // 120, len(list(root.iter(SVG + "circle"))))  # a dot per bucket of 2 min
+        self.assertIn("SO", [t.text for t in root.iter(SVG + "text")])
 
     def test_measures_json_graph_settings(self):
         data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
@@ -482,7 +626,8 @@ class CgiScriptsTest(unittest.TestCase):
             self.assertIn("max-age", head)
             self.assertIsNotNone(parse_svg(body).find(SVG + "polyline"))
             data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
-            self.assertEqual((None, []), (data["sensor"]["min_range"], data["sensor"]["bands"]))
+            self.assertEqual((None, [], None), (data["sensor"]["min_range"], data["sensor"]["bands"],
+                                                data["sensor"]["kind"]))
         finally:
             FakeCursor.execute = saved
 
@@ -492,7 +637,7 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertEqual(86400, data["end"] - data["start"])
         data = json.loads(self.run_script("measures.json", "sensor=nope'%20OR%201=1")[1])
         self.assertIn("error", data)
-        self.assertEqual(2, len(data["sensors"]))
+        self.assertEqual(3, len(data["sensors"]))
 
     def test_measures_json_clamps_parameters(self):
         data = json.loads(self.run_script("measures.json", "end=1764086400&span=abc&points=999999")[1])

@@ -28,7 +28,10 @@ INSERT IGNORE INTO sensors (name, priority, sensor_label, decimals, cumulative, 
     ('dv_rrate',  8, 'Intensité de pluie max sur 15 min (Davis)', 1, 0, 'mm/h', '900', 'weatherlink:davis:rain_rate_hi_last_15_min_mm'),
     ('dv_hin',    7, 'Humidité intérieure (console Davis)',    0, 0, '%',    '900', 'weatherlink:davis:hum_in');
 
--- Graph settings (migration 004), as for the other outdoor temperature and pressure
+-- Graph settings (migrations 004 and 005: run bin/db_migrate.sh first), as for the other outdoor temperature
+-- and pressure
 UPDATE sensors SET graph_colour_scale = 'outdoor_temp' WHERE name = 'dv_temp' AND graph_colour_scale IS NULL;
 UPDATE sensors SET graph_min_range = 10 WHERE name = 'dv_temp' AND graph_min_range IS NULL;
 UPDATE sensors SET graph_min_range = 20 WHERE name = 'dv_press' AND graph_min_range IS NULL;
+-- Wind direction (migration 005): averaged as vectors, drawn as dots on a compass scale
+UPDATE sensors SET graph_kind = 'direction' WHERE name = 'dv_wdir' AND graph_kind IS NULL;
