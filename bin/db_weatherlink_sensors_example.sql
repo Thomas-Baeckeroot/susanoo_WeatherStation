@@ -40,6 +40,9 @@ UPDATE sensors SET graph_kind = 'direction' WHERE name = 'dv_wdir' AND graph_kin
 UPDATE sensors SET graph_floor = 0
     WHERE name IN ('dv_solar', 'dv_wind', 'dv_gust', 'dv_rain', 'dv_uv', 'dv_batt', 'dv_rrate') AND graph_floor IS NULL;
 UPDATE sensors SET graph_ceiling = 100 WHERE name = 'dv_batt' AND graph_ceiling IS NULL;
+-- Outdoor humidity: up to 100 %, at least 30 % high (a day at 82-90 % is drawn from 70 to 100 %, its colours seen)
+UPDATE sensors SET graph_ceiling = 100 WHERE name = 'dv_hum' AND graph_ceiling IS NULL;
+UPDATE sensors SET graph_min_range = 30 WHERE name = 'dv_hum' AND graph_min_range IS NULL;
 -- Colour scales of migration 007: pressure (barometer dial), outdoor humidity, UV index (WHO), battery
 UPDATE sensors SET graph_colour_scale = 'pressure' WHERE name = 'dv_press' AND graph_colour_scale IS NULL;
 UPDATE sensors SET graph_colour_scale = 'humidity' WHERE name = 'dv_hum' AND graph_colour_scale IS NULL;
