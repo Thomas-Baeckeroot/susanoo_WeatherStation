@@ -147,15 +147,15 @@
 
     function watchPhotos() {
         // The pictures first: the thumbnails would take the browser's connections (and the server's CPU) before
-        // them. Only those shown are waited for: the others (hidden, or in a folded group) load when they are shown
-        // (loading="lazy")
+        // them. Only those shown on the first screen are waited for: the others (hidden, in a folded group, further
+        // down) load when they are shown or scrolled to (loading="lazy")
         let pending = 0;
         document.querySelectorAll(".photo img").forEach((image) => {
             if (image.complete) {
                 image.classList.remove("loading");
                 return;
             }
-            const awaited = image.offsetParent !== null;
+            const awaited = image.offsetParent !== null && image.getBoundingClientRect().top < window.innerHeight;
             pending += awaited ? 1 : 0;
             const done = () => {
                 image.classList.remove("loading");
@@ -194,7 +194,7 @@
     }
 
     function customGroups() {
-        return (Array.isArray(prefs.groups) ? prefs.groups : []).filter((group) => group &&
+        return (prefs.groups || []).filter((group) => group &&
             typeof group.key === "string" && group.key.indexOf("u:") === 0 && typeof group.label === "string");
     }
 
@@ -240,7 +240,7 @@
 
     function arrange() {
         customGroups().forEach(createBlock);
-        const moved = prefs.moved && typeof prefs.moved === "object" ? prefs.moved : {};
+        const moved = prefs.moved || {};
         items().forEach((item) => {
             const block = blockByKey(moved[item.dataset.sensor]);
             if (container(block)) {

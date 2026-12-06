@@ -56,12 +56,32 @@ PICTURE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})(.)(\d{2})-(\d{2})")
 BOOT_SCRIPT = r"""(function () {
     var KEY = "susanoo.home.v1";
     function load() {
+        // The saved choices; a field of the wrong shape (another version, a manual edit) is ignored, not the page
+        var prefs;
         try {
-            var prefs = JSON.parse(localStorage.getItem(KEY));
-            return prefs && typeof prefs === "object" ? prefs : {};
+            prefs = JSON.parse(localStorage.getItem(KEY));
         } catch (error) {
+            prefs = null;
+        }
+        if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) {
             return {};
         }
+        ["blocks", "hidden", "groups"].forEach(function (name) {
+            if (!Array.isArray(prefs[name])) {
+                delete prefs[name];
+            }
+        });
+        ["tiles", "folded", "moved", "photoSizes"].forEach(function (name) {
+            if (!prefs[name] || typeof prefs[name] !== "object" || Array.isArray(prefs[name])) {
+                delete prefs[name];
+            }
+        });
+        Object.keys(prefs.tiles || {}).forEach(function (block) {
+            if (!Array.isArray(prefs.tiles[block])) {
+                delete prefs.tiles[block];
+            }
+        });
+        return prefs;
     }
     function quote(value) {
         return '"' + String(value).replace(/[\\"]/g, "\\$&").replace(/[\r\n]/g, " ") + '"';
@@ -88,7 +108,7 @@ BOOT_SCRIPT = r"""(function () {
         if (sizes[prefs.photoSize]) {
             rules.push(".photo{flex:" + sizes[prefs.photoSize] + "}");
         }
-        var photoSizes = prefs.photoSizes && typeof prefs.photoSizes === "object" ? prefs.photoSizes : {};
+        var photoSizes = prefs.photoSizes || {};
         Object.keys(photoSizes).forEach(function (name) {
             if (sizes[photoSizes[name]]) {
                 rules.push(".photo[data-sensor=" + quote(name) + "]{flex:" + sizes[photoSizes[name]] + "}");
@@ -106,8 +126,7 @@ BOOT_SCRIPT = r"""(function () {
     var style = document.createElement("style");
     style.textContent = css(prefs);
     document.head.appendChild(style);
-    var moved = prefs.moved && typeof prefs.moved === "object" ? Object.keys(prefs.moved).length : 0;
-    if (moved || (Array.isArray(prefs.groups) && prefs.groups.length)) {
+    if (Object.keys(prefs.moved || {}).length || (prefs.groups || []).length) {
         // Tiles moved or groups of the visitor: put in place by html/home.js, at the end of the page
         var root = document.documentElement;
         root.classList.add("arranging");
@@ -279,7 +298,9 @@ def blocks_html(sensors, cameras, last_values, directions, groups, end, now):
     for key, members in sorted(grouped.items(), key=lambda item: -max(s["priority"] for s in item[1])):
         label = UNGROUPED_LABEL if key == UNGROUPED else GROUP_LABELS.get(key, key)
         tiles = "".join(tile_html(s, last_values.get(s["name"]), directions, end, now) for s in members)
-        blocks.append(block_html(key, label, '<div class="tiles">' + tiles + '</div>',
+        # A key of the database starting as the page's own ones ("_photos", a visitor's "u:..."): kept apart
+        block_key = "db" + key if key != UNGROUPED and key.startswith(("_", "u:")) else key
+        blocks.append(block_html(block_key, label, '<div class="tiles">' + tiles + '</div>',
                                  max(s["priority"] for s in members) < MINOR, len(members)))
     if cameras:
         photos = block_html(PHOTOS, "Photos", '<div class="photos">' +

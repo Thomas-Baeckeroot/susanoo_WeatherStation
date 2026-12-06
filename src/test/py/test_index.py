@@ -36,7 +36,8 @@ SENSORS = [
     (b"cam3", 5, "Nouvelle caméra", "picture", None, None),  # no captures row yet
 ]
 # sensors.home_group (migration 008)
-GROUPS = [(b"temp_ext", "outdoor"), (b"lum_ext", "outdoor"), (b"cpu", "technical"), (b"wind_dir", 'Serre "<x>"')]
+GROUPS = [(b"temp_ext", "outdoor"), (b"lum_ext", "outdoor"), (b"cpu", "technical"), (b"wind_dir", 'Serre "<x>"'),
+          (b"counter", "_photos")]  # a key of the page's own: kept apart
 
 
 class Cursor:
@@ -155,7 +156,7 @@ class IndexTest(unittest.TestCase):
     def test_groups(self):
         page = self.page()
         # By the highest priority of their sensors, the photos after the first group
-        self.assertEqual(["outdoor", "_photos", "_sensors", 'Serre &quot;&lt;x&gt;&quot;', "technical"],
+        self.assertEqual(["outdoor", "_photos", "db_photos", "_sensors", 'Serre &quot;&lt;x&gt;&quot;', "technical"],
                          self.blocks(page))
         self.assertIn('aria-expanded="true">Extérieur</button><span class="count">2</span>', page)
         self.assertIn('aria-expanded="true">Serre &quot;&lt;x&gt;&quot;</button>', page)  # a key of its own

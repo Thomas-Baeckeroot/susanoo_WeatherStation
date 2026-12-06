@@ -2,7 +2,7 @@
 -- not copy them):
 -- - sensors.home_group: the key of the sensor's group, NULL for the group of the sensors without one. The keys
 --   outdoor, sun, wind, rain and technical are written in the page's language (Extérieur, Soleil, Vent, Pluie,
---   Technique), any other key as is (e.g. 'Serre').
+--   Technique), any other key as is (e.g. 'Serre'; keys starting with '_' or 'u:' are the page's own, avoid them).
 -- Groups are shown by the highest priority of their sensors, and folded when it is below 35; the sensors of a
 -- group by priority. Each visitor may then reorder, fold or hide them in their own browser.
 -- Changed with SQL, as the collector user (or root), e.g.:

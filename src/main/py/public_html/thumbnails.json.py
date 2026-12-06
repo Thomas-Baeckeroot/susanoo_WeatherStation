@@ -54,19 +54,19 @@ def sensor_names(parameters):
 
 
 def thumbnails(curs, names, end, width, height, deadline):
-    """{sensor: SVG} of the known sensors among `names`. A sensor that cannot be read is left out, not the others;
-    those after the deadline too. The session's max_statement_time is MAX_STATEMENT_SECONDS at first."""
+    """({sensor: SVG} of the known sensors among `names`, number of known sensors). A sensor that cannot be read is
+    left out, not the others; those after the deadline too. The session's max_statement_time is
+    MAX_STATEMENT_SECONDS at first. Without <title>: the page's tile shows its own (the time of the measure)."""
     if not names:
-        return {}
-    curs.execute("SELECT name, sensor_label FROM sensors WHERE name IN (" + ", ".join(["%s"] * len(names)) + ")",
-                 tuple(names))
-    labels = {name.decode("ascii"): label for name, label in curs.fetchall()}
+        return {}, 0
+    curs.execute("SELECT name FROM sensors WHERE name IN (" + ", ".join(["%s"] * len(names)) + ")", tuple(names))
+    known = {row[0].decode("ascii") for row in curs.fetchall()}
     start = end - SPAN_SECONDS
     step = chart.bucket_step(start, end, width)  # one bucket per pixel column at most
     svgs = {}
     statement_seconds = MAX_STATEMENT_SECONDS
     for name in names:
-        if name not in labels:
+        if name not in known:
             continue
         remaining = deadline - time.monotonic()
         if remaining < 1:
@@ -81,9 +81,8 @@ def thumbnails(curs, names, end, width, height, deadline):
         except Exception:  # e.g. a query cut by max_statement_time: the other sensors still get theirs
             log.exception("Thumbnail of %s left out", name)
             continue
-        svgs[name] = chart.sparkline_svg(buckets, start, end, step, width, height, title=labels[name] or name,
-                                         **settings._asdict())
-    return svgs
+        svgs[name] = chart.sparkline_svg(buckets, start, end, step, width, height, **settings._asdict())
+    return svgs, len(known)
 
 
 def main():
@@ -94,22 +93,22 @@ def main():
     height = int_parameter(parameters, "height", 40, 16, 200)
     end = int_parameter(parameters, "end", int(time.time()), 0, 2 ** 31 - 1) + 1
     failed = False
-    svgs = {}
+    svgs, known = {}, 0
     try:
         conn = db_module.get_conn()
         try:
             curs = conn.cursor()
             curs.execute("SET SESSION max_statement_time = %s", (MAX_STATEMENT_SECONDS,))
-            svgs = thumbnails(curs, names, end, width, height, started + DEADLINE_SECONDS)
+            svgs, known = thumbnails(curs, names, end, width, height, started + DEADLINE_SECONDS)
         finally:
             conn.close()
     except Exception:
         log.exception("Thumbnails of %s failed", names)
         failed = True
     # The URL holds the end of the period, as graph.svg's: cached a while. An error (e.g. the database restarting)
-    # or a partial answer is never cached: the next load of the page must try again
+    # or a sensor left out is never cached: the next load of the page must try again (not for an unknown sensor)
     print("Content-Type: application/json; charset=utf-8")
-    print("Cache-Control: no-store" if failed or len(svgs) < len(names) else "Cache-Control: max-age=300")
+    print("Cache-Control: no-store" if failed or len(svgs) < known else "Cache-Control: max-age=300")
     print()
     print(json.dumps({"end": end - 1, "width": width, "height": height, "svg": svgs}, ensure_ascii=False,
                      separators=(",", ":")))

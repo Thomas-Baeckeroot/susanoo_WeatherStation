@@ -577,8 +577,8 @@ class FakeCursor:
         self.log.append((sql, params))
         if sql.startswith("SET SESSION"):
             self.rows = []
-        elif sql.startswith("SELECT name, sensor_label FROM sensors WHERE name IN"):  # thumbnails.json
-            self.rows = [(s[0], s[1]) for s in self.SENSORS if s[0].decode() in params]
+        elif sql.startswith("SELECT name FROM sensors WHERE name IN"):  # thumbnails.json
+            self.rows = [(s[0],) for s in self.SENSORS if s[0].decode() in params]
         elif sql.startswith("SELECT name, sensor_label"):
             self.rows = self.SENSORS
         elif sql.startswith("SELECT sensor_label, unit FROM sensors"):
@@ -659,13 +659,14 @@ class CgiScriptsTest(unittest.TestCase):
         head, body = self.run_script("thumbnails.json", "sensors=temp_ext,wind_dir%2Cnope,bad'name,temp_ext"
                                                         "&end=1764086399&width=150&height=40")
         self.assertIn("Content-Type: application/json", head)
-        self.assertIn("no-store", head)  # a sensor missing: asked again by the next page
+        self.assertIn("max-age=300", head)  # an unknown sensor is not a missing thumbnail
         data = json.loads(body)
         self.assertEqual((1764086399, 150, 40), (data["end"], data["width"], data["height"]))
         self.assertEqual(["temp_ext", "wind_dir"], sorted(data["svg"]))
         line = parse_svg(data["svg"]["temp_ext"])
         self.assertEqual(("150", "40"), (line.get("width"), line.get("height")))
         self.assertIsNotNone(line.find(SVG + "polyline"))
+        self.assertIsNone(line.find(SVG + "title"))  # the tile's own title (time of the measure) shows
         self.assertEqual(["#ddf2d6"], [r.get("fill") for r in line.iter(SVG + "rect")])  # bands: 7 to 17 °C
         self.assertTrue(list(parse_svg(data["svg"]["wind_dir"]).iter(SVG + "circle")))  # directions: dots
         names = [params for sql, params in self.queries if "WHERE name IN" in sql]
@@ -690,16 +691,17 @@ class CgiScriptsTest(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         # Near the deadline: the session's queries are cut at it
-        svgs = module.thumbnails(FakeCursor(self.queries), ["temp_ext", "pressure"], 1764086400, 100, 40,
-                                 time.monotonic() + 5)
+        svgs, known = module.thumbnails(FakeCursor(self.queries), ["temp_ext", "pressure"], 1764086400, 100, 40,
+                                        time.monotonic() + 5)
+        self.assertEqual(2, known)
         self.assertEqual(["pressure", "temp_ext"], sorted(svgs))
         limits = [params[0] for sql, params in self.queries if sql.startswith("SET SESSION max_statement_time")]
         self.assertEqual(1, len(limits))
         self.assertTrue(4 <= limits[0] <= 5, limits)
         # Past it: no query, no thumbnail
         del self.queries[:]
-        self.assertEqual({}, module.thumbnails(FakeCursor(self.queries), ["temp_ext"], 1764086400, 100, 40,
-                                               time.monotonic() + 0.5))
+        self.assertEqual(({}, 1), module.thumbnails(FakeCursor(self.queries), ["temp_ext"], 1764086400, 100, 40,
+                                                    time.monotonic() + 0.5))
         self.assertFalse([sql for sql, params in self.queries if "DIV" in sql])
 
     def test_thumbnails_json_without_sensors(self):
