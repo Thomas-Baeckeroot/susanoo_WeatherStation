@@ -145,7 +145,8 @@ class IndexTest(unittest.TestCase):
         page = self.page()
         self.assertIn('src="captures/cam1/2025/11-28/cam1_2025-11-28Z11-30-00.jpg"', page)
         self.assertIn('href="html/capture.html?s=cam1"', page)
-        self.assertIn('<figure class="photo" data-sensor="cam1">', page)  # reordered and hidden by the visitor
+        self.assertIn('<figure class="photo" data-sensor="cam1">', page)  # reordered, hidden and moved by the visitor
+        self.assertIn('loading="lazy"', page)  # not loaded while hidden or in a folded group
         # Time of the picture, from its name in UTC
         taken = time.strftime("%H:%M", time.localtime(calendar.timegm((2025, 11, 28, 11, 30, 0))))
         self.assertIn("Caméra &amp; jardin · " + taken + "</figcaption>", page)
@@ -194,7 +195,7 @@ class IndexTest(unittest.TestCase):
         # The visitor's choices applied before the first paint, then the page's script: no file to link
         self.assertIn("window.susanooHome", page)
         self.assertIn('classList.add("arranging")', page)  # blocks hidden while tiles are moved between groups
-        self.assertIn("function moveTile", page)
+        self.assertIn("function moveItem", page)
         self.assertIn("function loadThumbnails", page)
         self.assertEqual(2, page.count("<script>"))
         self.assertEqual(2, page.count("</script>"))  # none closed early by the scripts' text

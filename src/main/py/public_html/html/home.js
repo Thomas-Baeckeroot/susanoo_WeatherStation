@@ -9,15 +9,15 @@
         customise: "Personnaliser",
         done: "Terminé",
         reset: "Réinitialiser",
-        hint: "Déplacez les groupes et les capteurs, changez un capteur de groupe (son menu) ou créez vos groupes, " +
-            "masquez ceux qui ne vous intéressent pas ; un clic sur le nom d'un groupe le replie. Ces choix restent " +
-            "dans ce navigateur.",
+        hint: "Déplacez les groupes, les capteurs et les photos, changez-les de groupe (leur menu) ou créez vos " +
+            "groupes, masquez ceux qui ne vous intéressent pas ; un clic sur le nom d'un groupe le replie. Ces choix " +
+            "restent dans ce navigateur.",
         newGroup: "Nouveau groupe (ex. Favoris)",
         create: "Créer le groupe",
         groupName: "Nom du groupe",
         deleteGroup: "Supprimer le groupe (ses capteurs retournent dans leur groupe)",
-        emptyGroup: "Groupe vide : choisissez-le dans le menu d'un capteur pour l'y mettre.",
-        group: "Groupe du capteur",
+        emptyGroup: "Groupe vide : choisissez-le dans le menu d'un capteur ou d'une photo pour l'y mettre.",
+        group: "Groupe",
         up: "Monter le groupe",
         down: "Descendre le groupe",
         before: "Déplacer avant",
@@ -145,46 +145,52 @@
         }
     }
 
-    // The pictures first: the thumbnails would take the browser's connections (and the server's CPU) before them
-    const photos = Array.from(document.querySelectorAll(".photo img"));
-    let pending = photos.filter((image) => !image.complete).length;
-    photos.forEach((image) => {
-        if (image.complete) {
-            image.classList.remove("loading");
-            return;
-        }
-        const done = () => {
-            image.classList.remove("loading");
-            if (--pending <= 0) {
-                startThumbnails();
+    function watchPhotos() {
+        // The pictures first: the thumbnails would take the browser's connections (and the server's CPU) before
+        // them. Only those shown are waited for: the others (hidden, or in a folded group) load when they are shown
+        // (loading="lazy")
+        let pending = 0;
+        document.querySelectorAll(".photo img").forEach((image) => {
+            if (image.complete) {
+                image.classList.remove("loading");
+                return;
             }
-        };
-        image.addEventListener("load", done);
-        image.addEventListener("error", done);
-    });
-    if (pending === 0) {
-        startThumbnails();
+            const awaited = image.offsetParent !== null;
+            pending += awaited ? 1 : 0;
+            const done = () => {
+                image.classList.remove("loading");
+                if (awaited && --pending <= 0) {
+                    startThumbnails();
+                }
+            };
+            image.addEventListener("load", done);
+            image.addEventListener("error", done);
+        });
+        if (pending === 0) {
+            startThumbnails();
+        }
+        setTimeout(startThumbnails, 5000);
     }
-    setTimeout(startThumbnails, 5000);
 
-    // ---- Groups of the visitor, tiles moved between groups ----
+    // ---- Groups of the visitor, tiles and photos moved between groups ----
     // Done here, before the page is shown: BOOT_SCRIPT hides the blocks ("arranging") while there is something to
-    // move, for 1 s at most. Each tile remembers its group and place in the page (data-home, data-index): a tile
-    // goes back there when its group is deleted or the choices are reset.
+    // move, for 1 s at most. Each tile or photo remembers its group and place in the page (data-home, data-index):
+    // it goes back there when its group is deleted or the choices are reset. "Photos" is a group like the others.
 
     const blockByKey = (key) => blocks().find((block) => block.dataset.block === key);
-    const groupBlocks = () => blocks().filter((block) => block.querySelector(".tiles"));
-    tiles().forEach((tile, index) => {
-        tile.dataset.home = tile.closest(".block").dataset.block;
-        tile.dataset.index = String(index);
+    const container = (block) => block && block.querySelector(".tiles, .photos");
+    const groupBlocks = () => blocks().filter(container);
+    items().forEach((item, index) => {
+        item.dataset.home = item.closest(".block").dataset.block;
+        item.dataset.index = String(index);
     });
 
-    function placeTile(tile, block) {
-        // Among the tiles of the block, in the order of the page (priority): the visitor may reorder them after
-        const list = block.querySelector(".tiles");
-        const index = Number(tile.dataset.index);
-        const next = Array.from(list.children).find((other) => other !== tile && Number(other.dataset.index) > index);
-        list.insertBefore(tile, next || null);
+    function place(item, block) {
+        // Among the tiles and photos of the block, in the order of the page: the visitor may reorder them after
+        const list = container(block);
+        const index = Number(item.dataset.index);
+        const next = Array.from(list.children).find((other) => other !== item && Number(other.dataset.index) > index);
+        list.insertBefore(item, next || null);
     }
 
     function customGroups() {
@@ -235,10 +241,10 @@
     function arrange() {
         customGroups().forEach(createBlock);
         const moved = prefs.moved && typeof prefs.moved === "object" ? prefs.moved : {};
-        tiles().forEach((tile) => {
-            const block = blockByKey(moved[tile.dataset.sensor]);
-            if (block && block.querySelector(".tiles")) {
-                placeTile(tile, block);
+        items().forEach((item) => {
+            const block = blockByKey(moved[item.dataset.sensor]);
+            if (container(block)) {
+                place(item, block);
             }
         });
         blocks().forEach(syncBlock);
@@ -248,16 +254,17 @@
     }
 
     arrange();
+    watchPhotos();
 
-    function moveTile(tile, key) {
+    function moveItem(item, key) {
         const block = blockByKey(key);
-        if (!block || block === tile.closest(".block")) {
+        if (!container(block) || block === item.closest(".block")) {
             return;
         }
-        const name = tile.dataset.sensor;
-        placeTile(tile, block);
+        const name = item.dataset.sensor;
+        place(item, block);
         const moved = Object.assign({}, prefs.moved);
-        if (key === tile.dataset.home) {
+        if (key === item.dataset.home) {
             delete moved[name];
         } else {
             moved[name] = key;
@@ -306,7 +313,7 @@
 
     function removeGroup(block) {
         const key = block.dataset.block;
-        tiles(block).forEach((tile) => placeTile(tile, blockByKey(tile.dataset.home)));
+        items(block).forEach((item) => place(item, blockByKey(item.dataset.home)));
         const moved = Object.assign({}, prefs.moved);
         Object.keys(moved).forEach((name) => {
             if (moved[name] === key) {
@@ -330,7 +337,7 @@
     }
 
     function resetAll() {
-        tiles().forEach((tile) => placeTile(tile, blockByKey(tile.dataset.home)));
+        items().forEach((item) => place(item, blockByKey(item.dataset.home)));
         blocks().filter((block) => block.classList.contains("custom")).forEach((block) => block.remove());
         prefs = {};
         save();
@@ -436,7 +443,7 @@
             items.push(sizeSelect("photo-size", TEXTS.photoSize, TEXTS.photoSizes));
         }
         block.querySelector("h2").appendChild(toolbox("span", items));
-        const list = block.querySelector(".tiles");
+        const list = container(block);
         if (list) {
             const hint = document.createElement("p");
             hint.className = "empty-hint";
@@ -445,13 +452,17 @@
         }
     }
 
-    function addTileTools(tile) {
+    function groupSelect() {
         const select = document.createElement("select");
         select.className = "group-select";
         select.title = TEXTS.group;
         select.setAttribute("aria-label", TEXTS.group);
+        return select;
+    }
+
+    function addTileTools(tile) {
         tile.appendChild(toolbox("div", [button("◀", TEXTS.before, "tile-up"), button("▶", TEXTS.after, "tile-down"),
-            button("✕", TEXTS.hide, "tile-hide"), select]));
+            button("✕", TEXTS.hide, "tile-hide"), groupSelect()]));
         syncTile(tile);
     }
 
@@ -459,8 +470,8 @@
         // The groups in the order they are shown, as the choices of each tile's menu
         const groups = shown(groupBlocks()).map((block) => [block.dataset.block,
             block.querySelector("h2 .toggle").textContent]);
-        tiles().forEach((tile) => {
-            const select = tile.querySelector(".group-select");
+        items().forEach((item) => {
+            const select = item.querySelector(".group-select");
             if (!select) {
                 return;
             }
@@ -471,7 +482,7 @@
                 option.textContent = label;
                 select.appendChild(option);
             });
-            select.value = tile.closest(".block").dataset.block;
+            select.value = item.closest(".block").dataset.block;
         });
     }
 
@@ -531,7 +542,7 @@
         tiles().forEach(addTileTools);
         blocksElement.querySelectorAll(".photo[data-sensor]").forEach((photo) => {
             photo.appendChild(toolbox("div", [button("◀", TEXTS.before, "tile-up"),
-                button("▶", TEXTS.after, "tile-down"), button("✕", TEXTS.hide, "tile-hide"),
+                button("▶", TEXTS.after, "tile-down"), button("✕", TEXTS.hide, "tile-hide"), groupSelect(),
                 sizeSelect("photo-own-size", TEXTS.ownSize, TEXTS.ownSizes)]));
             syncTile(photo);
         });
@@ -559,7 +570,7 @@
     blocksElement.addEventListener("change", (event) => {
         const select = event.target.closest(".group-select");
         if (select) {
-            moveTile(select.closest(".tile"), select.value);
+            moveItem(select.closest(".tile, .photo"), select.value);
             refreshSelects();
         } else if (event.target.classList.contains("photo-size")) {
             // All the photos at this size, their own sizes forgotten

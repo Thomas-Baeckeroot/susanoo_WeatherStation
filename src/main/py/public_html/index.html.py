@@ -8,8 +8,8 @@ migration 008), and the latest picture of each camera.
 Kept light for the Raspberry Pis: one process, a few indexed queries, CSS and JavaScript written into the page
 (html/home.css, html/home.js: no link to create in the web root, no extra request). The pictures load first; the
 thumbnails then come in one request (thumbnails.json) for the tiles shown, drawn by the server as graph.svg's.
-Each visitor may reorder, fold or hide groups, tiles and photos, choose the size of each photo, move tiles to other
-groups and create their own groups (e.g. "Favoris"): kept in their browser (localStorage), never sent to the server. Order, folding and hiding are CSS
+Each visitor may reorder, fold or hide groups, tiles and photos, choose the size of each photo, move tiles and photos
+to other groups and create their own groups (e.g. "Favoris"): kept in their browser (localStorage), never sent to the server. Order, folding and hiding are CSS
 rules written before the first paint (BOOT_SCRIPT); moves and groups are done by html/home.js at the end of the
 page, the blocks hidden until then.
 """
@@ -72,10 +72,9 @@ BOOT_SCRIPT = r"""(function () {
             rules.push(".block[data-block=" + quote(key) + "]{order:" + index + "}");
         });
         var tiles = prefs.tiles || {};
-        Object.keys(tiles).forEach(function (block) {
-            var item = block === "_photos" ? ".photo" : ".tile";
+        Object.keys(tiles).forEach(function (block) {  // tiles and photos
             (tiles[block] || []).forEach(function (name, index) {
-                rules.push(item + "[data-sensor=" + quote(name) + "]{order:" + index + "}");
+                rules.push("[data-sensor=" + quote(name) + "]{order:" + index + "}");
             });
         });
         (prefs.hidden || []).forEach(function (name) {  // tiles and photos
@@ -220,7 +219,9 @@ def photo_html(camera, now):
     taken = picture_time(path, now)
     return ('<figure class="photo" data-sensor="' + escape_html(camera["name"]) + '"><a href="html/capture.html?' +
             escape_html(urllib.parse.urlencode({"s": folder}, quote_via=urllib.parse.quote_plus)) + '">'
-            '<img class="loading" fetchpriority="high" src="captures/' + escape_html(urllib.parse.quote(path)) +
+            # lazy: not loaded while hidden or in a folded group (the visitor's choices); at once when shown
+            '<img class="loading" fetchpriority="high" loading="lazy" src="captures/' +
+            escape_html(urllib.parse.quote(path)) +
             '" width="4" height="3" alt="' + escape_html(label) + '"></a>'
             '<figcaption>' + escape_html(label) + (" · " + taken if taken else "") + '</figcaption></figure>')
 
