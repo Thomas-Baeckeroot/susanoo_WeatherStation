@@ -196,6 +196,8 @@ header.top h1 {
     }
 }
 .photo {
+    order: 1000;
+    position: relative;
     margin: 0;
     background: var(--card);
     border: 1px solid var(--border);
@@ -252,6 +254,21 @@ img.loading {
     right: 3px;
     flex-wrap: wrap;
     justify-content: flex-end;
+}
+.editing .photo .tools {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+}
+.editing .photo {
+    outline: 2px dashed #9aa3b5;
+    outline-offset: 1px;
+}
+.editing .photo a {
+    pointer-events: none;
+}
+.editing .tools .photo-size {
+    font-size: 0.85em;
 }
 .editing .tools .group-select {
     width: 100%;

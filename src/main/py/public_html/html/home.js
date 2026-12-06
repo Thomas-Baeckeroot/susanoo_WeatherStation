@@ -24,6 +24,8 @@
         after: "Déplacer après",
         hide: "Masquer",
         show: "Afficher",
+        photoSize: "Taille des photos",
+        photoSizes: {small: "Petites photos", medium: "Photos moyennes", large: "Grandes photos", full: "Pleine largeur"},
         refreshing: "Rafraîchissement…",
     };
     const home = window.susanooHome;
@@ -47,6 +49,8 @@
 
     const blocks = () => Array.from(blocksElement.children).filter((element) => element.classList.contains("block"));
     const tiles = (parent) => Array.from((parent || document).querySelectorAll(".tile"));
+    // What the visitor may reorder and hide in a block: its tiles, or its photos
+    const items = (parent) => Array.from((parent || document).querySelectorAll(".tile, .photo[data-sensor]"));
 
     // Elements in the order they are shown: CSS order (the saved choices), then the page's
     function shown(elements) {
@@ -211,10 +215,10 @@
     }
 
     function refreshBlocks() {
-        // A group without tiles, or with hidden ones only, is not shown (except while customising); the number of
-        // its tiles shown when folded
-        groupBlocks().forEach((block) => {
-            const all = tiles(block);
+        // A group without tiles (or photos), or with hidden ones only, is not shown (except while customising); the
+        // number of its tiles shown when folded
+        blocks().forEach((block) => {
+            const all = items(block);
             const visible = all.filter((tile) => !isHidden(tile)).length;
             block.classList.toggle("empty", !all.length);
             block.classList.toggle("all-hidden", all.length > 0 && !visible);
@@ -235,7 +239,7 @@
             }
         });
         blocks().forEach(syncBlock);
-        tiles().forEach(syncTile);
+        items().forEach(syncTile);
         refreshBlocks();
         root.classList.remove("arranging");
     }
@@ -328,9 +332,13 @@
         prefs = {};
         save();
         blocks().forEach(syncBlock);
-        tiles().forEach(syncTile);
+        items().forEach(syncTile);
         refreshBlocks();
         refreshSelects();
+        const size = blocksElement.querySelector(".photo-size");
+        if (size) {
+            size.value = "medium";
+        }
         loadThumbnails();
     }
 
@@ -349,7 +357,7 @@
 
     function act(action, target) {
         const block = target.closest(".block");
-        const tile = target.closest(".tile");
+        const tile = target.closest(".tile, .photo");  // or a photo: reordered and hidden in the same way
         if (action === "fold") {
             prefs.folded = Object.assign({}, prefs.folded, {[block.dataset.block]: !isFolded(block)});
             save();
@@ -366,7 +374,7 @@
         } else if (action === "block-delete") {
             removeGroup(block);
         } else if (action === "tile-up" || action === "tile-down") {
-            const list = shown(tiles(block));
+            const list = shown(items(block));
             if (move(list, tile, action === "tile-up" ? -1 : 1)) {
                 prefs.tiles = Object.assign({}, prefs.tiles, {[block.dataset.block]: list.map((t) => t.dataset.sensor)});
                 save();
@@ -423,6 +431,20 @@
         items.push(button("▲", TEXTS.up, "block-up"), button("▼", TEXTS.down, "block-down"));
         if (custom) {
             items.push(button("✕", TEXTS.deleteGroup, "block-delete"));
+        }
+        if (block.querySelector(".photos")) {
+            const size = document.createElement("select");
+            size.className = "photo-size";
+            size.title = TEXTS.photoSize;
+            size.setAttribute("aria-label", TEXTS.photoSize);
+            Object.keys(TEXTS.photoSizes).forEach((key) => {
+                const option = document.createElement("option");
+                option.value = key;
+                option.textContent = TEXTS.photoSizes[key];
+                size.appendChild(option);
+            });
+            size.value = TEXTS.photoSizes[prefs.photoSize] ? prefs.photoSize : "medium";
+            items.push(size);
         }
         block.querySelector("h2").appendChild(toolbox("span", items));
         const list = block.querySelector(".tiles");
@@ -481,6 +503,11 @@
         editBar.append(hint, create, button(TEXTS.reset, TEXTS.reset, "reset"), button(TEXTS.done, TEXTS.done, "done"));
         blocks().forEach(addBlockTools);
         tiles().forEach(addTileTools);
+        blocksElement.querySelectorAll(".photo[data-sensor]").forEach((photo) => {
+            photo.appendChild(toolbox("div", [button("◀", TEXTS.before, "tile-up"),
+                button("▶", TEXTS.after, "tile-down"), button("✕", TEXTS.hide, "tile-hide")]));
+            syncTile(photo);
+        });
         refreshSelects();
     }
 
@@ -506,6 +533,12 @@
         if (select) {
             moveTile(select.closest(".tile"), select.value);
             refreshSelects();
+        } else if (event.target.classList.contains("photo-size")) {
+            prefs.photoSize = event.target.value;
+            if (prefs.photoSize === "medium") {
+                delete prefs.photoSize;
+            }
+            save();
         }
     });
     editBar.addEventListener("click", (event) => {

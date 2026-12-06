@@ -8,8 +8,8 @@ migration 008), and the latest picture of each camera.
 Kept light for the Raspberry Pis: one process, a few indexed queries, CSS and JavaScript written into the page
 (html/home.css, html/home.js: no link to create in the web root, no extra request). The pictures load first; the
 thumbnails then come in one request (thumbnails.json) for the tiles shown, drawn by the server as graph.svg's.
-Each visitor may reorder, fold or hide groups and tiles, move tiles to other groups and create their own groups
-(e.g. "Favoris"): kept in their browser (localStorage), never sent to the server. Order, folding and hiding are CSS
+Each visitor may reorder, fold or hide groups, tiles and photos, choose the size of the photos, move tiles to other
+groups and create their own groups (e.g. "Favoris"): kept in their browser (localStorage), never sent to the server. Order, folding and hiding are CSS
 rules written before the first paint (BOOT_SCRIPT); moves and groups are done by html/home.js at the end of the
 page, the blocks hidden until then.
 """
@@ -73,14 +73,20 @@ BOOT_SCRIPT = r"""(function () {
         });
         var tiles = prefs.tiles || {};
         Object.keys(tiles).forEach(function (block) {
+            var item = block === "_photos" ? ".photo" : ".tile";
             (tiles[block] || []).forEach(function (name, index) {
-                rules.push(".tile[data-sensor=" + quote(name) + "]{order:" + index + "}");
+                rules.push(item + "[data-sensor=" + quote(name) + "]{order:" + index + "}");
             });
         });
-        (prefs.hidden || []).forEach(function (name) {
-            var tile = ".tile[data-sensor=" + quote(name) + "]";
-            rules.push(tile + "{display:none}", ".editing " + tile + "{display:block;opacity:.45}");
+        (prefs.hidden || []).forEach(function (name) {  // tiles and photos
+            var item = "[data-sensor=" + quote(name) + "]";
+            rules.push(item + "{display:none}", ".editing " + item + "{display:block;opacity:.45}");
         });
+        // Smallest width of a photo's column: from several photos per row to one, the whole width
+        var size = {small: "10em", large: "34em", full: "100%"}[prefs.photoSize];
+        if (size) {
+            rules.push(".photos{grid-template-columns:repeat(auto-fill,minmax(min(100%," + size + "),1fr))}");
+        }
         var folded = prefs.folded || {};
         Object.keys(folded).forEach(function (key) {
             var block = ".block[data-block=" + quote(key) + "]";
@@ -197,13 +203,14 @@ def photo_html(camera, now):
     label, path = camera["label"], camera["path"]
     if not path:
         # No picture recorded yet (e.g. a new camera, or a remote one before its first copy)
-        return ('<figure class="photo"><div class="none">Pas encore de photo</div><figcaption>' +
+        return ('<figure class="photo" data-sensor="' + escape_html(camera["name"]) + '">'
+                '<div class="none">Pas encore de photo</div><figcaption>' +
                 escape_html(label) + '</figcaption></figure>')
     # Camera folder = first path component (sensor names are VARBINARY(8) and may be truncated). The labels and
     # paths may come from a remote station's database: escaped
     folder = path.split("/")[0]
     taken = picture_time(path, now)
-    return ('<figure class="photo"><a href="html/capture.html?' +
+    return ('<figure class="photo" data-sensor="' + escape_html(camera["name"]) + '"><a href="html/capture.html?' +
             escape_html(urllib.parse.urlencode({"s": folder}, quote_via=urllib.parse.quote_plus)) + '">'
             '<img class="loading" fetchpriority="high" src="captures/' + escape_html(urllib.parse.quote(path)) +
             '" width="4" height="3" alt="' + escape_html(label) + '"></a>'

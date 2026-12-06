@@ -145,6 +145,7 @@ class IndexTest(unittest.TestCase):
         page = self.page()
         self.assertIn('src="captures/cam1/2025/11-28/cam1_2025-11-28Z11-30-00.jpg"', page)
         self.assertIn('href="html/capture.html?s=cam1"', page)
+        self.assertIn('<figure class="photo" data-sensor="cam1">', page)  # reordered and hidden by the visitor
         # Time of the picture, from its name in UTC
         taken = time.strftime("%H:%M", time.localtime(calendar.timegm((2025, 11, 28, 11, 30, 0))))
         self.assertIn("Caméra &amp; jardin · " + taken + "</figcaption>", page)
