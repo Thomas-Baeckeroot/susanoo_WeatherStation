@@ -398,17 +398,6 @@ def main():  # Expected to be called once per minute
             except Exception as err:
                 log.warning("Local database connection not restored: {0}".format(err))
 
-    # Stations read from the WeatherLink cloud (commits their own rows; a failure never stops this run)
-    if weatherlink_sensors and conn is not None:
-        try:
-            weatherlink.collect(conn, weatherlink_sensors, utils.get_config(), utils.epoch_now(), SYNC_LOCKS_FOLDER)
-        except Exception as err:
-            log.exception("WeatherLink: error '{0}'".format(err))
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-
     # Add values to database
     if values:
         sql_insert = "INSERT INTO raw_measures(epochtimestamp, measure, sensor) VALUES " \
@@ -454,6 +443,18 @@ def main():  # Expected to be called once per minute
             conn.commit()
 
     failed_request.fix_previously_failed_requests(conn)
+
+    # Stations read from the WeatherLink cloud, last: a slow or unreachable internet (DNS, timeouts) never delays
+    # this minute's local measures. Commits its own rows; a failure never stops this run.
+    if weatherlink_sensors and conn is not None:
+        try:
+            weatherlink.collect(conn, weatherlink_sensors, utils.get_config(), utils.epoch_now(), SYNC_LOCKS_FOLDER)
+        except Exception as err:
+            log.exception("WeatherLink: error '{0}'".format(err))
+            try:
+                conn.rollback()
+            except Exception:
+                pass
 
     if CONSOLIDATE_VAL:
         for sensor in sensors:

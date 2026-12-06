@@ -10,14 +10,19 @@ uploaded to weatherlink.com. Each measure kept here is a row of the `sensors` ta
   (mode 600), never in the repository nor in the database;
 - <field> is a field of the station's current conditions (`/current/{station-id}`), e.g. temp, hum,
   bar_sea_level, wind_speed_avg_last_10_min, rainfall_day_mm, solar_rad, uv_index, temp_in, battery_percent;
-- @<lsid> picks one of the station's sensors when several report the same field (e.g. two transmitters).
+- @<lsid> picks one of the station's sensors when several report the same field (e.g. two transmitters);
+  without it, the first sensor reporting a value for the field is used.
 
 Values are converted from the API's imperial units to the units of this project (see convert()): °C, hPa,
 km/h, mm. Each measure is stored with the time of its record (`ts`), once: a record not newer than the last
 one stored for that sensor is skipped, so polling more often than the station records never duplicates.
-The API is called at most once per collector run and only when a new record may exist (record_interval after
-the newest one stored): with a Basic (free) subscription the station has one record per 15 minutes and the
-API no history, so a record missed while the master or the internet is down is lost.
+
+When to call the API (next_due(), kept per station in a small state file next to its lock): at most once per
+collector run, from record_interval after the oldest record used by the station's sensors (their records may
+have different times), then every run until the new record is published; when the station has been silent
+for more than two intervals (console offline), or after a failed call, only once per interval. With a Basic
+(free) subscription the station has one record per 15 minutes and the API keeps no history: a record missed
+while the master or the internet is down is lost.
 """
 
 import contextlib
@@ -36,19 +41,23 @@ API_URL = "https://api.weatherlink.com/v2/"
 TYPE_PREFIX = "weatherlink:"
 SECTION_PREFIX = "weatherlink:"
 DEFAULT_RECORD_INTERVAL = 900  # seconds between two records of a Basic subscription (Pro: 300, Pro+: 60)
-TIMEOUT_SECONDS = 20  # the collector runs every minute
+TIMEOUT_SECONDS = 20  # per socket operation (connect, each read); the call runs after the local measures
 
 # Conversions from the API's units, by field name (first match wins). Timestamps ('ts', '*_at') are never
-# converted. '_in' means "inside" for temp_in / hum_in..., but "inches" for the rain and ET fields.
+# converted. '_in' means "inside" for temp_in / hum_in..., but "inches" for the rain and ET fields. Names of the
+# older data structures (Vantage consoles behind a WeatherLink IP / USB logger: temp_out, bar, wind_gust_10_min,
+# rain_day_in...) are covered too.
 FAHRENHEIT_FIELDS = re.compile(r"^(temp|dew_point|heat_index|wind_chill|thw_index|thsw_index|wet_bulb|wbgt)(_|$)")
 CONVERSIONS = (
     (re.compile(r"(^ts$|_at$)"), None),
     (FAHRENHEIT_FIELDS, lambda f: (f - 32) * 5 / 9),  # °F -> °C
-    (re.compile(r"^wind_speed"), lambda mph: mph * 1.609344),  # mph -> km/h
+    (re.compile(r"^wind_(speed|gust)"), lambda mph: mph * 1.609344),  # mph -> km/h
     (re.compile(r"^wind_run"), lambda miles: miles * 1.609344),  # miles -> km
-    (re.compile(r"^bar_"), lambda inhg: inhg * 33.8638866667),  # inHg -> hPa (bar_trend: hPa per 3 h)
+    (re.compile(r"^bar(_|$)"), lambda inhg: inhg * 33.8638866667),  # inHg -> hPa (bar_trend: hPa per 3 h)
     (re.compile(r"^(rain|rainfall).*_in$|^et_"), lambda inches: inches * 25.4),  # inches -> mm
 )
+NAME = re.compile(r"^[A-Za-z0-9_-]+$")  # station: part of a config section name and of a file name
+FIELD = re.compile(r"^[a-z0-9_]+$")
 
 
 def parse_sensor_type(sensor_type):
@@ -56,7 +65,7 @@ def parse_sensor_type(sensor_type):
     if not sensor_type or not sensor_type.startswith(TYPE_PREFIX):
         return None
     parts = sensor_type[len(TYPE_PREFIX):].split(":")
-    if len(parts) != 2 or not parts[0] or not parts[1]:
+    if len(parts) != 2:
         return None
     station, field = parts
     lsid = None
@@ -65,7 +74,7 @@ def parse_sensor_type(sensor_type):
         if not lsid_text.isdigit():
             return None
         lsid = int(lsid_text)
-    if not re.match(r"^[a-z0-9_]+$", field):
+    if not NAME.match(station) or not FIELD.match(field):
         return None
     return station, field, lsid
 
@@ -83,7 +92,7 @@ def convert(field, value):
 def round_value(value, decimals):
     """As sensors_functions.round_value_decimals() (not imported: it needs the Raspberry Pi's gpiozero)."""
     decimals = int(decimals or 0)
-    return round(value, decimals) if decimals > 0 else int(round(value))
+    return round(value, decimals) if decimals > 0 else int(round(value, decimals))
 
 
 def station_settings(config, station):
@@ -124,19 +133,54 @@ def fetch_current(station_id, api_key, api_secret, opener=urllib.request.urlopen
         raise RuntimeError("WeatherLink API request for station {0} failed: {1}".format(station_id, text))
 
 
-def extract(current, field, lsid=None):
-    """(ts, value in project units) of `field` in the current conditions, or None when no sensor of the
-    station (or not sensor `lsid`) reports it, or reports it as null (e.g. an anemometer not connected)."""
+def records_with(current, field, lsid=None):
+    """[(ts, raw value)] of the records of the current conditions that have `field`, in the API's order (only
+    sensor `lsid`'s when given)."""
+    found = []
     for sensor in current.get("sensors") or []:
         if lsid is not None and sensor.get("lsid") != lsid:
             continue
         for record in sensor.get("data") or []:
             if field in record and record.get("ts") is not None:
-                value = record[field]
-                if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
-                    return None
-                return int(record["ts"]), convert(field, value)
+                found.append((int(record["ts"]), record[field]))
+    return found
+
+
+def extract(current, field, lsid=None):
+    """(ts, value in project units) of the first record reporting a number for `field`, or None when no sensor
+    of the station (or not sensor `lsid`) does: missing, null (e.g. an anemometer not connected) or text."""
+    for ts, value in records_with(current, field, lsid):
+        if value is not None and not isinstance(value, bool) and isinstance(value, (int, float)):
+            return ts, convert(field, value)
     return None
+
+
+def next_due(record_times, now, interval):
+    """Time of the next API call after one at `now` whose answer had these record times for the station's
+    fields: interval after the oldest one (the next record may then exist), so a record of a sensor recording
+    at another time is not missed. Every run until it is published, but once per interval when the station
+    has been silent for more than two intervals (console offline) or reports none of the fields."""
+    if not record_times:
+        return now + interval
+    oldest = min(record_times)
+    if now - oldest > 2 * interval:
+        return now + interval
+    return oldest + interval
+
+
+def read_due(state_path):
+    """Next call time stored for a station, or None (never called, or unreadable state: call now)."""
+    try:
+        with open(state_path) as state:
+            return int(json.load(state)["next_due"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def write_due(state_path, due):
+    with open(state_path + ".tmp", "w") as state:
+        json.dump({"next_due": int(due)}, state)
+    os.replace(state_path + ".tmp", state_path)
 
 
 @contextlib.contextmanager
@@ -164,24 +208,29 @@ def last_epochs(curs, names):
 
 
 def collect_station(conn, station, sensors, config, now, locks_folder, opener=urllib.request.urlopen):
-    """Reads the current conditions of one station and stores the new records of its sensors.
+    """Reads the current conditions of one station when due and stores the new records of its sensors.
 
     `sensors`: [(name, decimals, field, lsid)]. Returns the number of rows inserted (0 when not due)."""
     station_id, api_key, api_secret, interval = station_settings(config, station)
+    state_path = os.path.join(locks_folder, "weatherlink_" + station + ".json")
     with station_lock(locks_folder, station) as acquired:
         if not acquired:
             log.warning("WeatherLink station '{0}': an earlier run is still reading it, skipped".format(station))
             return 0
+        due = read_due(state_path)
+        if due is not None and now < due:
+            log.debug("WeatherLink station '{0}': next call due in {1} s".format(station, due - now))
+            return 0
+        try:
+            current = fetch_current(station_id, api_key, api_secret, opener)
+        except Exception:
+            write_due(state_path, now + min(interval, 300))  # API or internet down: retry later, not every run
+            raise
         curs = conn.cursor()
         last = last_epochs(curs, [name for (name, decimals, field, lsid) in sensors])
-        newest = max([epoch for epoch in last.values() if epoch is not None], default=None)
-        if newest is not None and now - newest < interval:
-            log.debug("WeatherLink station '{0}': last record {1} s ago, next one not due before {2} s"
-                      .format(station, now - newest, interval))
-            return 0
-        current = fetch_current(station_id, api_key, api_secret, opener)
-        rows = []
+        rows, record_times = [], []
         for (name, decimals, field, lsid) in sensors:
+            record_times.extend(ts for (ts, value) in records_with(current, field, lsid))
             found = extract(current, field, lsid)
             if found is None:
                 log.info("\tWeatherLink '{0}': no value for '{1}'".format(name, field))
@@ -193,6 +242,7 @@ def collect_station(conn, station, sensors, config, now, locks_folder, opener=ur
         if rows:
             curs.executemany("INSERT INTO raw_measures (epochtimestamp, measure, sensor) VALUES (%s, %s, %s)", rows)
         conn.commit()
+        write_due(state_path, next_due(record_times, now, interval))  # after the commit: else retried next run
         log.info("WeatherLink station '{0}': {1} new value(s) {2}".format(station, len(rows), rows))
         return len(rows)
 

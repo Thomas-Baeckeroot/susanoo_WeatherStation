@@ -127,8 +127,9 @@ class ParseSensorTypeTest(unittest.TestCase):
     def test_malformed(self):
         for sensor_type in ("weatherlink:davis", "weatherlink::temp", "weatherlink:davis:", "weatherlink:a:b:c",
                             "weatherlink:davis:temp@x", "weatherlink:davis:Temp", "weatherlink:davis:te mp",
-                            "remote:192.168.1.169", "", None):
+                            "weatherlink:a/b:temp", "weatherlink:../x:temp", "remote:192.168.1.169", "", None):
             self.assertIsNone(weatherlink.parse_sensor_type(sensor_type), sensor_type)
+        self.assertEqual(weatherlink.parse_sensor_type("weatherlink:Davis-2:temp"), ("Davis-2", "temp", None))
 
 
 class ConvertTest(unittest.TestCase):
@@ -144,6 +145,17 @@ class ConvertTest(unittest.TestCase):
         self.assertAlmostEqual(weatherlink.convert("rainfall_day_in", 1), 25.4)
         self.assertAlmostEqual(weatherlink.convert("rain_rate_last_in", 0.5), 12.7)
         self.assertAlmostEqual(weatherlink.convert("et_day", 0.1), 2.54)
+
+    def test_older_data_structures(self):  # Vantage consoles behind a WeatherLink IP / USB logger
+        self.assertAlmostEqual(weatherlink.convert("bar", 30), 1015.92, places=2)
+        self.assertAlmostEqual(weatherlink.convert("wind_gust_10_min", 10), 16.09344)
+        self.assertAlmostEqual(weatherlink.convert("temp_out", 50), 10)
+        self.assertAlmostEqual(weatherlink.convert("rain_day_in", 1), 25.4)
+
+    def test_rounding_as_local_sensors(self):
+        self.assertEqual(weatherlink.round_value(2.7222, 1), 2.7)
+        self.assertEqual(weatherlink.round_value(81.9, 0), 82)
+        self.assertEqual(weatherlink.round_value(1037.2, -1), 1040)
 
     def test_unchanged(self):
         for field in ("hum", "hum_in", "rainfall_day_mm", "rain_rate_last_mm", "solar_rad", "uv_index",
@@ -170,6 +182,32 @@ class ExtractTest(unittest.TestCase):
     def test_lsid(self):
         self.assertIsNotNone(weatherlink.extract(CURRENT, "temp", 1000004))
         self.assertIsNone(weatherlink.extract(CURRENT, "temp", 1000003))
+
+    def test_first_sensor_with_a_value(self):  # e.g. two transmitters, the first one not reporting
+        two = {"sensors": [{"lsid": 1, "data": [{"ts": TS, "temp": None}]},
+                           {"lsid": 2, "data": [{"ts": TS + 60, "temp": 50}]}]}
+        self.assertEqual(weatherlink.extract(two, "temp"), (TS + 60, 10))
+        self.assertIsNone(weatherlink.extract(two, "temp", 1))
+        self.assertEqual(weatherlink.records_with(two, "temp"), [(TS, None), (TS + 60, 50)])
+
+
+class NextDueTest(unittest.TestCase):
+    def test_interval_after_the_oldest_record_used(self):
+        self.assertEqual(weatherlink.next_due([TS, TS + 600], TS + 700, 900), TS + 900)
+        self.assertEqual(weatherlink.next_due([TS], TS + 960, 900), TS + 900)  # not published yet: next run
+
+    def test_silent_station_or_no_field_once_per_interval(self):
+        self.assertEqual(weatherlink.next_due([TS], TS + 1900, 900), TS + 2800)
+        self.assertEqual(weatherlink.next_due([], TS, 900), TS + 900)
+
+    def test_state_file(self):
+        path = os.path.join(tempfile.mkdtemp(), "weatherlink_davis.json")
+        self.assertIsNone(weatherlink.read_due(path))
+        weatherlink.write_due(path, TS)
+        self.assertEqual(weatherlink.read_due(path), TS)
+        with open(path, "w") as broken:
+            broken.write("{")
+        self.assertIsNone(weatherlink.read_due(path))
 
 
 class RequestTest(unittest.TestCase):
@@ -240,14 +278,26 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(self.collect(conn, opener, TS + 1020)[0], 5)
         self.assertEqual(len(conn.rows), 10)
 
-    def test_api_failure_is_logged_and_rolled_back(self):
+    def test_silent_station_called_once_per_interval(self):
+        conn, opener = FakeConn(), FakeOpener(CURRENT)
+        self.assertEqual(self.collect(conn, opener, TS + 120)[0], 5)
+        self.assertEqual(self.collect(conn, opener, TS + 1900)[0], 0)  # console offline: same record
+        self.assertEqual(self.collect(conn, opener, TS + 1960)[0], 0)
+        self.assertEqual(len(opener.requests), 2)
+        self.collect(conn, opener, TS + 2800)
+        self.assertEqual(len(opener.requests), 3)
+
+    def test_api_failure_is_logged_rolled_back_and_retried_later(self):
         conn = FakeConn()
-        inserted, text = self.collect(conn, FakeOpener(urllib.error.HTTPError("u", 401, "Unauthorized", {}, None)),
-                                      TS)
+        opener = FakeOpener(urllib.error.HTTPError("u", 401, "Unauthorized", {}, None), CURRENT)
+        inserted, text = self.collect(conn, opener, TS)
         self.assertEqual(inserted, 0)
         self.assertEqual(conn.rows, [])
         self.assertEqual(conn.rollbacks, 1)
         self.assertIn("HTTP 401", text)
+        self.assertEqual(self.collect(conn, opener, TS + 60)[0], 0)  # not every run
+        self.assertEqual(len(opener.requests), 1)
+        self.assertEqual(self.collect(conn, opener, TS + 300)[0], 5)
 
     def test_missing_section_and_malformed_type_do_not_stop_the_others(self):
         rows = [("bad", 0, "weatherlink:davis"), ("other", 1, "weatherlink:other:temp")] + SENSOR_ROWS[:1]

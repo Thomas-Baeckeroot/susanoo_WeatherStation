@@ -1,7 +1,9 @@
 -- Sensors of a Davis station read from the WeatherLink cloud (src/main/py/weatherlink.py): example for a Vantage
 -- Pro2 Plus with a WeatherLink Console, named 'davis' in the collector's config (section [weatherlink:davis],
--- see bin/susanoo_WeatherStation_template.conf). Run once on the station that collects it (the master):
---   . bin/db_config.sh && mysql --defaults-extra-file="$DB_CREDENTIALS" "$DBNAME" < bin/db_weatherlink_sensors_example.sql
+-- see bin/susanoo_WeatherStation_template.conf). Run once on the station that collects it (the master), as its
+-- collector user, from the repository; in a subshell: db_config.sh exits on error and removes its temporary
+-- credentials file when its shell ends (Synology: /usr/local/mariadb10/bin/mysql):
+--   ( . bin/db_config.sh && mysql --defaults-extra-file="$DB_CREDENTIALS" "$DBNAME" < bin/db_weatherlink_sensors_example.sql )
 -- Re-runnable: existing rows are kept (INSERT IGNORE), graph settings only set when empty.
 -- Each sensor_type is 'weatherlink:<station>:<field>[@<lsid>]', <field> being a field of the station's current
 -- conditions (https://weatherlink.github.io/v2-api/, /current/{station-id}); values are converted to °C, hPa,
