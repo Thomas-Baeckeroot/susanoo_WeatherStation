@@ -216,6 +216,12 @@ class IndexTest(unittest.TestCase):
         self.assertIn('data-thumbnails="json"', page)
         self.assertIn('data-end="' + str(NOW - 60) + '"', page)
 
+    def test_export_page_linked_once_in_the_web_root(self):
+        self.assertNotIn('href="export.html"', self.page())  # until create_server_pages.sh links it
+        for name in ("export.html", "export.csv"):
+            open(os.path.join(self.root, name), "w").close()
+        self.assertIn('<a class="button" href="export.html">⬇ Exporter</a>', self.page())
+
     def test_without_graph_page_tiles_link_to_the_large_svg(self):
         os.remove(os.path.join(self.root, "measures.json"))
         self.assertIn('href="graph.svg?sensor=temp_ext&amp;maxepoch=' + str(NOW - 60) + '&amp;width=980"',

@@ -11,6 +11,7 @@
     "weekday_date_year": "{wd} {d}/{mm}/{yyyy}",
     "hour": "{H}h",
     "month_year": "{mon} {yyyy}",
+    "decimal": ",",
     "days": ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."],
     "months": ["jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez."],
     "compass": ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"]
@@ -33,7 +34,8 @@
     "no_photo_yet": "Ainda sem foto",
     "refresh": "Atualizar",
     "customise": "Personalizar",
-    "database_error": "Erro ao ler a base de dados: valores indisponíveis."
+    "database_error": "Erro ao ler a base de dados: valores indisponíveis.",
+    "export": "Exportar"
   },
   "customise": {
     "customise": "Personalizar",
@@ -74,6 +76,8 @@
     "title": "Gráfico",
     "home": "início",
     "sensor": "Sensor:",
+    "export": "Exportar",
+    "export_title": "Descarregar estas medidas num ficheiro CSV",
     "spans_label": "Período exibido",
     "spans": {
       "86400": "24 h",
@@ -112,6 +116,43 @@
     "no_pictures": "Sem fotos nesta data!",
     "loading": "carregando…",
     "picture": "Foto da câmera"
+  },
+  "export": {
+    "title": "Exportar os dados",
+    "intro": "Descarregue as medidas num ficheiro CSV, que o Excel, o LibreOffice ou o Numbers abrem diretamente: uma linha por data e hora, uma coluna por sensor.",
+    "sensors": "Sensores",
+    "all": "Todos",
+    "none": "Nenhum",
+    "since": "desde {date}",
+    "between": "de {first} a {last}",
+    "period": "Período",
+    "from": "De",
+    "to": "a",
+    "all_period": "Tudo",
+    "values": "Valores",
+    "steps": {
+      "60": "Cada medida (ao minuto)",
+      "600": "Médias de 10 minutos",
+      "3600": "Médias horárias",
+      "86400": "Médias diárias"
+    },
+    "minmax": "Com o mínimo e o máximo",
+    "estimate": "Cerca de {rows} linhas e {columns} colunas ({size}).",
+    "slow": "Cerca de {measures} medidas a ler: o ficheiro pode demorar alguns minutos a chegar.",
+    "too_many_rows": "Cerca de {rows} linhas: mais do que o Excel abre ({max}). Escolha um período mais curto ou médias.",
+    "no_sensor": "Escolha pelo menos um sensor.",
+    "bad_period": "Período inválido: escolha uma data de início anterior ou igual à data de fim.",
+    "size_kb": "{size} KB",
+    "size_mb": "{size} MB",
+    "download": "Descarregar (CSV)",
+    "note": "Horas locais da estação. Colunas separadas por «{separator}», separador decimal «{decimal}»: como as folhas de cálculo esperam no idioma desta página.",
+    "date_column": "Data",
+    "column_average": "{sensor} média",
+    "column_min": "{sensor} mín",
+    "column_max": "{sensor} máx",
+    "file_name": "meteo",
+    "interrupted": "Exportação incompleta: o servidor não conseguiu ler o resto do período. Tente novamente ou escolha um período mais curto.",
+    "back": "Voltar"
   },
   "errors": {
     "graph": "Erro",

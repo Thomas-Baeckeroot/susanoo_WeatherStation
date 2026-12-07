@@ -671,6 +671,18 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertEqual([], data["sensor"]["bands"])
         self.assertIsNone(data["sensor"]["kind"])
 
+    def test_measures_json_tells_whether_the_export_page_is_linked(self):
+        # The graph page links the export page once it is in the web root (the server's working directory)
+        saved = os.getcwd()
+        try:
+            os.chdir(self.home)
+            self.assertFalse(json.loads(self.run_script("measures.json", "sensor=pressure")[1])["export"])
+            for name in ("export.html", "export.csv"):
+                open(os.path.join(self.home, name), "w").close()
+            self.assertTrue(json.loads(self.run_script("measures.json", "sensor=pressure")[1])["export"])
+        finally:
+            os.chdir(saved)
+
     def test_thumbnails_json(self):
         # The thumbnails of the home page in one request: graph.svg's SVG, for the known sensors only
         head, body = self.run_script("thumbnails.json", "sensors=temp_ext,wind_dir%2Cnope,bad'name,temp_ext"

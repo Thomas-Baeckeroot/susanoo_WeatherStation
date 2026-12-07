@@ -13,11 +13,10 @@ set. Kind "direction": buckets [start of bucket, mean direction, same, same, cou
 (chart.direction_bucket()).
 or {"error": "..."} (always with HTTP 200: CGI scripts of http.server cannot set the status).
 Both with the page's texts in the visitor's or the site's language (i18n.py): "page": {"language", "title", "texts":
-{"format": ..., "graph": ...}}, for html/graph.js.
+{"format": ..., "graph": ...}}, for html/graph.js, and "export": whether the export page (export.html) is in the
+web root, for its link.
 """
 
-import contextlib
-import fcntl
 import json
 import logging
 import os
@@ -41,10 +40,6 @@ DEFAULT_POINTS = 800
 # not keep the database busy after the visitor left
 MAX_STATEMENT_SECONDS = 30
 MAX_READ_SECONDS = 30
-# Periods read in chunks (longer than chart.CHUNK_SECONDS) keep the disks busy for seconds, and anyone on the
-# internet can ask for them: at most this many at once (the index page shares the disks). Further requests get
-# an answer at once instead of piling up.
-LONG_READS_AT_ONCE = 2
 
 
 def int_parameter(parameters, name, default, low, high):
@@ -52,40 +47,6 @@ def int_parameter(parameters, name, default, low, high):
         return min(max(int(float(parameters.get(name, [default])[0])), low), high)
     except (ValueError, OverflowError):  # OverflowError: 'inf', '1e999'
         return default
-
-
-@contextlib.contextmanager
-def long_read_slot(needed):
-    """Yields True while holding one of the LONG_READS_AT_ONCE slots (when `needed`), False when all are taken.
-
-    The slots are locked files (flock): released when closed, or by the OS if the process dies. Without a
-    folder or files for them that the web user can write (e.g. left by another user), reads are not limited
-    rather than refused."""
-    if not needed:
-        yield True
-        return
-    folder = os.path.join(db_module.get_home(), ".cache", "measures-json-slots")
-    try:
-        os.makedirs(folder, exist_ok=True)
-    except OSError:
-        log.warning("No folder %s: long reads not limited", folder)
-        yield True
-        return
-    for slot in range(LONG_READS_AT_ONCE):
-        try:
-            lock_file = open(os.path.join(folder, "%d.lock" % slot), "w")
-        except OSError as error:
-            log.warning("Long reads not limited: %s", error)
-            yield True
-            return
-        with lock_file:
-            try:
-                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                continue
-            yield True
-            return
-    yield False
 
 
 def rounded(value, decimals):
@@ -132,9 +93,10 @@ def measures(parameters, texts):
                      " ORDER BY epochtimestamp DESC LIMIT 1", (name,))
         last = curs.fetchone()
         sql_started = time.monotonic()
-        with long_read_slot(end - start > chart.CHUNK_SECONDS) as allowed:
+        with chart.long_read_slot(db_module.get_home(), end - start > chart.CHUNK_SECONDS) as allowed:
             if not allowed:
-                log.warning("%s %d s: busy, %d long reads already running", name, end - start, LONG_READS_AT_ONCE)
+                log.warning("%s %d s: busy, %d long reads already running", name, end - start,
+                            chart.LONG_READS_AT_ONCE)
                 return {"error": texts("errors.busy"), "sensors": sensors}
             buckets = chart.fetch_buckets(curs, name, start, end, step, deadline=sql_started + MAX_READ_SECONDS,
                                           kind=settings.kind)
@@ -172,6 +134,8 @@ def main():
         # Details in the log only: the error text may hold the DB account, a path... and anyone can read this
         document = {"error": texts("errors.too_long") if timeout else texts("errors.server")}
     document["page"] = texts.for_page("format", "graph")
+    # Its link in the web root (bin/create_server_pages.sh); paths relative to the server's working directory
+    document["export"] = os.path.exists("export.html") and os.path.exists("export.csv")
     answer(document)
 
 

@@ -1,0 +1,566 @@
+"""Tests of the export of the measures as CSV files: csv_export.py, the CGI scripts export.csv.py and export.html.py
+(run in-process with a fake database module), and, when a MariaDB server is given, the queries themselves.
+
+Run from the repository root:
+    /usr/local/share/susanoo-py-venv/bin/python3 -m unittest discover -s src/test/py -p test_export.py -v
+The queries against a disposable MariaDB server (a database susanoo_export_test_<pid> created and dropped there),
+e.g. a Docker container 'docker run -d --rm -e MARIADB_ROOT_PASSWORD=test -e TZ=Europe/Paris -p 127.0.0.1:33307:3306
+mariadb:10.11' (10.3 for the Raspberry Pis):
+    SUSANOO_TEST_MARIADB=127.0.0.1:33307:root:test python3 -m unittest discover -s src/test/py -p test_export.py -v
+"""
+import configparser
+import contextlib
+import datetime
+import fcntl
+import glob
+import importlib.util
+import io
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import types
+import unittest
+
+PUBLIC_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "main", "py", "public_html")
+REPOSITORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
+sys.path.insert(0, os.path.abspath(PUBLIC_HTML))
+
+import csv_export  # noqa: E402
+import i18n  # noqa: E402
+
+DAY = 86400
+
+
+@contextlib.contextmanager
+def timezone(name):
+    """Local time of this process in the time zone `name` inside the block: yields True, or False where
+    time.tzset() is missing (Synology's Python), the local time then being unchanged (as test_chart.py's)."""
+    if not hasattr(time, "tzset"):
+        yield False
+        return
+    saved = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    time.tzset()
+    try:
+        yield True
+    finally:
+        if saved is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = saved
+        time.tzset()
+
+
+def midnight(year, month, day):
+    return int(time.mktime((year, month, day, 0, 0, 0, 0, 0, -1)))
+
+
+# name, priority, label, unit, decimals
+SENSORS = [(b"temp_ext", 90, "Température", "°C", 1), (b"dv_temp", 89, 'Température "Davis"; dehors', "°C", 1),
+           (b"dv_wdir", 66, "Direction du vent", "°", 0), (b"cpu", 16, "=CPU", "°C", 1),
+           (b"old", 5, "<b>Ancien</b>", "cm", None), (b"nodata", 4, "Sans mesure", "", 1)]
+GROUPS = [(b"temp_ext", "outdoor"), (b"dv_temp", "outdoor"), (b"dv_wdir", "wind"), (b"cpu", "technical")]
+
+
+def measures_of(name, start, end):
+    """[(epoch, value)] of the fake station in [start, end): every minute, or 15 min for the Davis ones."""
+    if name == "temp_ext":
+        return [(epoch, 3.0 + epoch // 60 % 10 / 10.0) for epoch in range(start - start % 60, end, 60)
+                if epoch >= start]
+    if name == "cpu":
+        return [(epoch, 41.0) for epoch in range(start - start % 60, end, 60) if epoch >= start]
+    if name in ("dv_temp", "dv_wdir"):
+        epochs = [epoch for epoch in range(start - start % 900, end, 900) if epoch >= start]
+        if name == "dv_temp":
+            return [(epoch, 2.5) for epoch in epochs]
+        return [(epoch, 350.0 if epoch // 900 % 2 else 10.0) for epoch in epochs]  # around the north
+    return []
+
+
+class FakeCursor:
+    """Answers the queries of csv_export.py: its GROUP_CONCAT texts computed in Python from measures_of() (what
+    MariaDB computes is checked by MariaDBExportTest)."""
+    failing_after = None  # number of bucket queries answered before one fails (e.g. a lost connection)
+    now = None
+
+    def __init__(self, log):
+        self.log = log
+        self.rows = []
+
+    def execute(self, sql, params=()):
+        sql % tuple(repr(param) for param in params)  # as pymysql does: a lone '%' in the SQL would fail
+        sql = " ".join(sql.split())
+        self.log.append((sql, params))
+        if sql.startswith("SET SESSION"):
+            self.rows = []
+        elif sql.startswith("SELECT name, priority, sensor_label"):
+            self.rows = SENSORS
+        elif sql.startswith("SELECT name FROM sensors WHERE graph_kind"):
+            self.rows = [(b"dv_wdir",)]
+        elif sql.startswith("SELECT name, home_group"):
+            self.rows = GROUPS
+        elif sql.startswith("SELECT sensor, MIN(epochtimestamp), MAX(epochtimestamp)"):
+            now = FakeCursor.now
+            self.rows = [(b"temp_ext", now - 400 * DAY, now - 60), (b"dv_temp", now - 2 * DAY, now - 900),
+                         (b"dv_wdir", now - 2 * DAY, now - 900), (b"cpu", now - 400 * DAY, now - 60),
+                         (b"old", 1600000000, 1650000000)]
+        elif sql.startswith("SELECT epochtimestamp FROM raw_measures"):
+            interval = {"dv_temp": 900, "dv_wdir": 900, "old": 3600}.get(params[0], 60)
+            self.rows = [(FakeCursor.now - 60 - index * interval,) for index in range(11)]
+        elif sql.startswith("SELECT GROUP_CONCAT"):
+            buckets = [s for s in self.log if s[0].startswith("SELECT GROUP_CONCAT")]
+            if FakeCursor.failing_after is not None and len(buckets) > FakeCursor.failing_after:
+                raise RuntimeError(2013, "Lost connection to server 'db.example' during query")
+            self.rows = [(self.buckets(sql, *params),)]
+        else:
+            raise AssertionError("unexpected SQL: " + sql)
+
+    @staticmethod
+    def buckets(sql, name, start, end):
+        daily = "TO_DAYS" in sql or "DIV 86400" in sql
+        step = DAY if daily else int(re.search(r"GROUP BY epochtimestamp DIV (\d+)", sql).group(1))
+        with_key = re.search(r"CONCAT_WS\(';', (MIN\(epochtimestamp\) DIV|DATE\(FROM_UNIXTIME\(MIN\(epochtimestamp"
+                             r"\)\)\), DATE)", sql) is not None
+        decimals = [int(d) for d in re.findall(r"ROUND\((?:AVG|MIN|MAX)\(measure\), (\d+)\)", sql)]
+        direction = "ATAN2" in sql
+        if direction:
+            decimals = [int(re.search(r"360\), (\d+)\), 360\)", sql).group(1))]
+        grouped = {}
+        for epoch, value in measures_of(name, start, end):
+            key = time.strftime("%Y-%m-%d", time.localtime(epoch)) if daily else str(epoch // step)
+            grouped.setdefault(key, []).append((epoch, value))
+        lines = []
+        for key in sorted(grouped):
+            values = [value for _, value in grouped[key]]
+            if direction:
+                north = sum(math.cos(math.radians(v)) for v in values) / len(values)
+                east = sum(math.sin(math.radians(v)) for v in values) / len(values)
+                columns = [round(math.degrees(math.atan2(east, north)) % 360, decimals[0]) % 360]
+            else:
+                columns = [sum(values) / len(values), min(values), max(values)][:len(decimals)]
+            label = key if daily else time.strftime("%Y-%m-%d %H:%M", time.localtime(int(key) * step))
+            fields = ([key] if with_key else []) + [label] + ["%.*f" % (d, v) for d, v in zip(decimals, columns)]
+            lines.append(";".join(fields))
+        return "\n".join(lines) or None
+
+    def fetchall(self):
+        return list(self.rows)
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class Texts:
+    """i18n.Texts of a language, as the CGI scripts get them."""
+
+    @staticmethod
+    def of(code):
+        return i18n.Texts(code)
+
+
+class CsvExportTest(unittest.TestCase):
+
+    def test_chunks_from_local_midnights(self):
+        with timezone("Europe/Paris") as changed:
+            if not changed and time.localtime(midnight(2026, 7, 1)).tm_gmtoff != 7200:
+                self.skipTest("needs time.tzset() or a CET / CEST local time")
+            start, end = midnight(2026, 10, 1), midnight(2026, 11, 15)
+            minutes = csv_export.chunks(start, end, 60)
+            self.assertEqual(7, len(minutes))  # 45 days in weeks
+            self.assertEqual((start, end), (minutes[0][0], minutes[-1][1]))
+            for chunk_start, chunk_end, _ in minutes:
+                self.assertEqual((0, 0), time.localtime(chunk_start)[3:5])  # local midnights, summer time or not
+            days = csv_export.chunks(start, end, DAY)
+            # The clocks go back on 25 October: that chunk's local days computed by MariaDB (offset None)
+            self.assertEqual([(midnight(2026, 10, 1), midnight(2026, 10, 31), None),
+                              (midnight(2026, 10, 31), end, 3600)], days)
+            self.assertEqual([0, 0], [offset for _, _, offset in csv_export.chunks(start, end, 3600)])
+
+    def test_dates(self):
+        with timezone("Europe/Paris"):
+            self.assertEqual(midnight(2026, 3, 30), csv_export.local_midnight("2026-03-29", days_after=1))
+            self.assertEqual(midnight(2026, 3, 30) - midnight(2026, 3, 29), 23 * 3600)  # summer time
+            self.assertEqual("2026-03-29", csv_export.local_date(midnight(2026, 3, 29) + 3600))
+        for text in ("2026-02-30", "26-01-01", "2026-1-1", "", None, "2026-01-01x", "9999-12-31"):
+            with self.subTest(text):
+                self.assertIsNone(csv_export.local_midnight(text, days_after=1))
+
+    def test_estimated_rows(self):
+        minutes, davis = (0, 10 * DAY, 60), (0, 10 * DAY, 900)  # (first, last, interval)
+        self.assertEqual(1440, csv_export.estimated_rows(DAY, 2 * DAY, 60, [minutes, davis]))
+        self.assertEqual(96, csv_export.estimated_rows(DAY, 2 * DAY, 60, [davis]))  # every 15 min: a line per record
+        self.assertEqual(24, csv_export.estimated_rows(DAY, 2 * DAY, 3600, [minutes, davis]))
+        # Not before the first measure nor after the last one
+        self.assertEqual(1440, csv_export.estimated_rows(-100 * DAY, DAY, 60, [minutes]))
+        self.assertEqual(2, csv_export.estimated_rows(9 * DAY, 20 * DAY, DAY, [minutes]))
+        self.assertEqual(0, csv_export.estimated_rows(20 * DAY, 30 * DAY, DAY, [minutes]))
+        self.assertEqual(0, csv_export.estimated_rows(0, DAY, 60, []))
+
+    def test_queries(self):
+        sensor = {"name": "temp_ext", "decimals": 1, "direction": False}
+        sql = csv_export.bucket_sql(sensor, 60, True, 0)
+        sql % ("'temp_ext'", 0, 60)  # as pymysql formats it: a lone '%' would fail
+        self.assertIn("GROUP BY epochtimestamp DIV 60", sql)
+        self.assertIn("ROUND(AVG(measure), 1)", sql)  # to the minute: the measure, its decimals
+        self.assertNotIn("MIN(measure)", sql)  # neither min nor max to the minute
+        sql = csv_export.bucket_sql(sensor, 3600, True, 0, with_key=False)
+        self.assertIn("ROUND(AVG(measure), 2), '')", sql)
+        self.assertIn("ROUND(MIN(measure), 1)", sql)
+        self.assertNotIn("CONCAT_WS(';', MIN(epochtimestamp) DIV", sql)
+        self.assertIn("GROUP BY (epochtimestamp + 3600) DIV 86400",
+                      csv_export.bucket_sql(sensor, DAY, False, 3600))
+        self.assertIn("GROUP BY TO_DAYS(FROM_UNIXTIME(epochtimestamp))",
+                      csv_export.bucket_sql(sensor, DAY, False, None))
+        sql = csv_export.bucket_sql(dict(sensor, direction=True), 600, True, 0)
+        self.assertIn("ATAN2(AVG(SIN(RADIANS(measure))), AVG(COS(RADIANS(measure))))", sql)
+        self.assertNotIn("MIN(measure)", sql)  # the min and max of angles mean nothing
+
+    def test_lines_of_several_sensors_merged(self):
+        sensors = [{"name": "a", "decimals": 1, "direction": False}, {"name": "b", "decimals": 1, "direction": False},
+                   {"name": "c", "decimals": 0, "direction": True}]
+        texts = {"a": "29900001;2026-12-07 00:01;3.1;3.0;3.2\n29900000;2026-12-07 00:00;3.0;3.0;3.0",
+                 "b": "29900002;2026-12-07 00:02;2.5;2.5;2.5\n29900000;2026-12-07 00:00;2.4;2.4;2.4", "c": None}
+
+        class Cursor:
+            def execute(self, sql, params):
+                self.text = texts[params[0]]
+
+            def fetchone(self):
+                return (self.text,)
+
+        lines = csv_export.chunk_lines(Cursor(), sensors, 600, True, 0, DAY, 0)
+        self.assertEqual(["2026-12-07 00:00;3.0;3.0;3.0;2.4;2.4;2.4;", "2026-12-07 00:01;3.1;3.0;3.2;;;;",
+                          "2026-12-07 00:02;;;;2.5;2.5;2.5;"], lines)
+        self.assertEqual("2026-12-07 00:00;3,0\r\n2026-12-07 00:01;", csv_export.localised(
+            ["2026-12-07 00:00;3.0", "2026-12-07 00:01;"], ";", ","))
+        self.assertEqual("2026-12-07 00:00,3.0,,2.5", csv_export.localised(["2026-12-07 00:00;3.0;;2.5"], ",", "."))
+
+    def test_header(self):
+        sensors = [{"label": 'Température "Davis"; dehors', "unit": "°C", "direction": False},
+                   {"label": "Direction", "unit": "°", "direction": True},
+                   {"label": "=1+1", "unit": "", "direction": False}]  # a formula: written as a text
+        texts = i18n.Texts("fr")
+        self.assertEqual('Date;"Température ""Davis""; dehors (°C) moyenne";'
+                         '"Température ""Davis""; dehors (°C) min";"Température ""Davis""; dehors (°C) max";'
+                         'Direction (°);\'=1+1 moyenne;\'=1+1 min;\'=1+1 max',
+                         csv_export.header(sensors, 3600, True, texts, ";"))
+        self.assertEqual('Date;"Température ""Davis""; dehors (°C)";Direction (°);\'=1+1',
+                         csv_export.header(sensors, 60, True, texts, ";"))  # to the minute: the measures
+
+    def test_dialect_and_file_name(self):
+        self.assertEqual((";", ","), csv_export.dialect(i18n.Texts("fr")))
+        self.assertEqual((",", "."), csv_export.dialect(i18n.Texts("en")))
+        self.assertEqual((",", "."), csv_export.dialect(i18n.Texts("ja")))
+        sensors = [{"name": "temp_ext"}]
+        self.assertEqual("meteo_temp_ext_2026-11-01_2026-11-30.csv",
+                         csv_export.file_name(i18n.Texts("fr"), sensors, "2026-11-01", "2026-11-30"))
+        self.assertEqual("weather_2026-11-01_2026-11-30.csv",
+                         csv_export.file_name(i18n.Texts("en"), sensors * 2, "2026-11-01", "2026-11-30"))
+        for code in i18n.languages():  # a name that any browser and file system takes
+            with self.subTest(code):
+                self.assertRegex(i18n.Texts(code)("export.file_name"), r"^[a-z0-9_-]+$")
+                self.assertIn(i18n.Texts(code)("format.decimal"), (",", "."))
+
+
+class ExportScriptsTest(unittest.TestCase):
+    """export.csv.py and export.html.py, run in-process with a fake db_module (FakeCursor)."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="export-test-")
+        self.queries = []
+        fake_db = types.ModuleType("db_module")
+        fake_db.get_home = lambda: self.home
+        fake_db.get_conn = lambda host=None: types.SimpleNamespace(
+            cursor=lambda: FakeCursor(self.queries), close=lambda: None)
+        self.config = configparser.ConfigParser()
+        self.config.read_string("[DEFAULT]\nLanguage = fr\n")  # a site in French
+        fake_db.get_config = lambda: self.config
+        self.saved_db_module = sys.modules.get("db_module")
+        sys.modules["db_module"] = fake_db
+        FakeCursor.now = int(time.time())
+
+    def tearDown(self):
+        if self.saved_db_module is None:
+            sys.modules.pop("db_module", None)
+        else:
+            sys.modules["db_module"] = self.saved_db_module
+        for name in ("QUERY_STRING", "HTTP_COOKIE"):
+            os.environ.pop(name, None)
+        FakeCursor.failing_after = None
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def run_script(self, name, query, output=None):
+        """(headers, body) of a CGI script, both bytes; `output`: the binary stream the script writes to."""
+        spec = importlib.util.spec_from_file_location(name.replace(".", "_"), os.path.join(PUBLIC_HTML, name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        os.environ["QUERY_STRING"] = query
+        raw = output or io.BytesIO()
+        stdout = io.TextIOWrapper(raw, encoding="utf-8", newline="")
+        with contextlib.redirect_stdout(stdout):
+            module.main()
+            stdout.flush()
+        if output is not None:
+            return None, None
+        head, _, body = raw.getvalue().replace(b"\r\n\r\n", b"\n\n", 1).partition(b"\n\n")
+        return head.decode("ascii"), body
+
+    def days_ago(self, days):
+        return csv_export.local_date(FakeCursor.now - days * DAY)
+
+    def test_csv_file(self):
+        first, last = self.days_ago(1), self.days_ago(1)
+        head, body = self.run_script("export.csv", "sensor=temp_ext&sensor=dv_temp,dv_wdir&from=" + first + "&to=" +
+                                     last + "&step=3600&minmax=1")
+        self.assertIn("Content-Type: text/csv; charset=utf-8", head)
+        self.assertIn('Content-Disposition: attachment; filename="meteo_' + first + "_" + last + '.csv"', head)
+        self.assertTrue(body.startswith(b"\xef\xbb\xbfDate;"))  # UTF-8 BOM: Excel reads the accents
+        lines = body.decode("utf-8-sig").split("\r\n")
+        self.assertEqual('Date;Température (°C) moyenne;Température (°C) min;Température (°C) max;'
+                         '"Température ""Davis""; dehors (°C) moyenne";"Température ""Davis""; dehors (°C) min";'
+                         '"Température ""Davis""; dehors (°C) max";Direction du vent (°)', lines[0])
+        self.assertEqual(first + " 00:00;3,45;3,0;3,9;2,50;2,5;2,5;0,0", lines[1])  # decimal commas
+        self.assertEqual(24, len([line for line in lines[1:] if line]), lines[-3:])  # 23 or 25 on clock changes
+        self.assertEqual("", lines[-1])  # a line break after the last line
+        # One query per sensor and chunk; the session's limits set first
+        sessions = [params for sql, params in self.queries if sql.startswith("SET SESSION")]
+        self.assertEqual([(30,), (csv_export.GROUP_CONCAT_BYTES,)], sessions)
+        self.assertEqual(3, len([sql for sql, _ in self.queries if sql.startswith("SELECT GROUP_CONCAT")]))
+
+    def test_csv_file_in_english(self):
+        os.environ["HTTP_COOKIE"] = "lang=en"  # the visitor's language: a comma between columns, decimal points
+        day = self.days_ago(1)
+        head, body = self.run_script("export.csv", "sensor=temp_ext&from=" + day + "&to=" + day + "&step=86400")
+        self.assertIn('filename="weather_temp_ext_' + day + "_" + day + '.csv"', head)
+        self.assertEqual(["Date,Température (°C)", day + ",3.45", ""], body.decode("utf-8-sig").split("\r\n"))
+
+    def test_every_measure(self):
+        # To the minute: the measures themselves, with their decimals (no min nor max); Davis every 15 min
+        day = self.days_ago(1)
+        head, body = self.run_script("export.csv", "sensor=dv_temp&sensor=temp_ext&from=" + day + "&to=" + day +
+                                     "&minmax=1")
+        lines = body.decode("utf-8-sig").split("\r\n")
+        self.assertEqual('"Température ""Davis""; dehors (°C)";Température (°C)', lines[0].partition(";")[2])
+        self.assertEqual([day + " 00:00;2,5;3,0", day + " 00:01;;3,1"], lines[1:3])
+        self.assertIn(len(lines), (24 * 60 + 2, 23 * 60 + 2, 25 * 60 + 2))
+
+    def error_page(self, query):
+        head, body = self.run_script("export.csv", query)
+        self.assertIn("Content-Type: text/html; charset=utf-8", head)
+        self.assertFalse(any(sql.startswith("SELECT GROUP_CONCAT") for sql, _ in self.queries))
+        del self.queries[:]
+        return body.decode("utf-8")
+
+    def test_requests_refused(self):
+        today = self.days_ago(0)
+        self.assertIn("Choisissez au moins un capteur.", self.error_page("from=" + today + "&to=" + today))
+        self.assertIn("Capteur inconnu : nope, cam&#x27;",
+                      self.error_page("sensor=temp_ext,nope&sensor=cam'&from=" + today + "&to=" + today))
+        for period in ("from=2026-12-02&to=2026-12-01", "from=2026-02-30&to=2026-03-01", "to=" + today,
+                       "from=" + today + "&to=" + self.days_ago(-5)):  # far in the future: nothing to read
+            with self.subTest(period):
+                self.assertIn("Période invalide", self.error_page("sensor=temp_ext&" + period))
+        # More lines than Excel opens: from the first measure of 'old' (2020) to the minute of temp_ext
+        page = self.error_page("sensor=temp_ext,old&from=" + self.days_ago(3000) + "&to=" + today)
+        self.assertIn(" lignes : plus qu&#x27;Excel n&#x27;en ouvre (1048575)", page)
+        self.assertIn('<a href="export.html" onclick="history.back(); return false;">← Retour</a>', page)
+        # temp_ext alone: measured for 400 days, ~576 000 lines (none before its first measure): served
+        head, _ = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(3000) + "&to=" + today)
+        self.assertIn("text/csv", head)
+
+    def test_long_exports_limited(self):
+        folder = os.path.join(self.home, ".cache", "measures-json-slots")
+        os.makedirs(folder)
+        held = [open(os.path.join(folder, "%d.lock" % slot), "w") for slot in range(2)]
+        try:
+            for lock_file in held:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # Both slots taken (graphs of years, another export): refused at once, even a short one
+            page = self.error_page("sensor=temp_ext&from=" + self.days_ago(1) + "&to=" + self.days_ago(0) +
+                                   "&step=86400")
+            self.assertIn("réessayez dans un moment", page)
+            held.pop().close()  # one free: served
+            head, _ = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(60) + "&to=" +
+                                      self.days_ago(0) + "&step=86400")
+            self.assertIn("text/csv", head)
+        finally:
+            for lock_file in held:
+                lock_file.close()
+
+    def test_error_after_the_first_lines(self):
+        FakeCursor.failing_after = 1
+        with self.assertLogs("export.csv", "ERROR") as logs:
+            head, body = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(20) + "&to=" +
+                                         self.days_ago(0))
+        self.assertIn("text/csv", head)  # sent before the failure
+        lines = body.decode("utf-8-sig").split("\r\n")
+        self.assertGreater(len(lines), 1000)  # the first week
+        self.assertEqual("# Export incomplet : le serveur n'a pas pu lire la suite de la période. Réessayez, ou "
+                         "choisissez une période plus courte. (Erreur du serveur (détails dans son journal))",
+                         lines[-2])
+        self.assertNotIn("db.example", body.decode("utf-8"))  # the error's details in the log only
+        self.assertIn("db.example", "\n".join(logs.output))
+
+    def test_download_cancelled(self):
+        class Gone(io.BytesIO):
+            writes = 0
+
+            def write(self, data):
+                Gone.writes += 1
+                if Gone.writes > 2:  # the headers and the header line, then the visitor leaves
+                    raise BrokenPipeError(32, "Broken pipe")
+                return super().write(data)
+
+        self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(30) + "&to=" + self.days_ago(0),
+                        output=Gone())
+        self.assertEqual(1, len([sql for sql, _ in self.queries if sql.startswith("SELECT GROUP_CONCAT")]))
+
+    def test_export_page(self):
+        head, body = self.run_script("export.html", "")
+        page = body.decode("utf-8")
+        self.assertIn("Content-Type: text/html; charset=utf-8", head)
+        self.assertIn('<html lang="fr">', page)
+        self.assertIn("<h1>Exporter les données</h1>", page)
+        self.assertIn('<form id="export" action="export.csv" method="get">', page)
+        # The sensors with measures, in the home page's groups (named in the page's language), all chosen
+        self.assertEqual(["temp_ext", "dv_temp", "dv_wdir", "cpu", "old"],
+                         re.findall(r'name="sensor" value="([^"]+)"', page))
+        self.assertEqual(5, page.count('name="sensor" value="'))
+        self.assertEqual(5, len(re.findall(r'name="sensor" value="[^"]+" checked', page)))
+        self.assertEqual(["Extérieur", "Vent", "Technique", "Capteurs"], re.findall(r"<h2>([^<]+)</h2>", page))
+        self.assertIn('data-interval="900" data-first="' + self.days_ago(2) + '" data-last="' + self.days_ago(0) +
+                      '" data-direction="1"> Direction du vent (°) <span class="since">depuis le ', page)
+        self.assertIn("&lt;b&gt;Ancien&lt;/b&gt; (cm) <span class=\"since\">du 13/09/2020 au 15/04/2022</span>", page)
+        # From 30 days ago to today, between the first measure of all and today
+        self.assertIn('name="from" value="' + self.days_ago(29) + '" min="' + csv_export.local_date(1600000000) +
+                      '" max="' + self.days_ago(0) + '"', page)
+        self.assertIn('<option value="60" selected>Chaque mesure (à la minute)</option>', page)
+        self.assertIn("Colonnes séparées par « ; », séparateur décimal « , »", page)
+        data = json.loads(re.search(r"window\.susanooExport = (.*);\n</script>", page).group(1))
+        self.assertEqual(("fr", csv_export.MAX_ROWS, self.days_ago(0)), (data["language"], data["maxRows"],
+                                                                         data["today"]))
+        self.assertEqual("{size} Mo", data["texts"]["size_mb"])
+        self.assertIn("function update()", page)  # html/export.js
+        self.assertIn(".download", page)  # html/export.css
+        self.assertEqual(2, page.count("</script>"))
+
+    def test_export_page_from_the_graph_page(self):
+        # The graph page's link: its sensor and the days of its period
+        os.environ["HTTP_COOKIE"] = "lang=en"
+        _, body = self.run_script("export.html", "sensor=dv_wdir&from=2026-11-01&to=2026-11-30&step=3600&minmax=1")
+        page = body.decode("utf-8")
+        self.assertIn("<h1>Export the data</h1>", page)
+        self.assertEqual(["dv_wdir"], re.findall(r'name="sensor" value="([^"]+)" checked', page))
+        self.assertIn('name="from" value="2026-11-01"', page)
+        self.assertIn('name="to" value="2026-11-30"', page)
+        self.assertIn('<option value="3600" selected>', page)
+        self.assertIn('name="minmax" value="1" checked', page)
+        self.assertIn("Columns are separated by “,” and the decimal mark is “.”", page)
+
+    def test_export_page_without_database(self):
+        def broken(host=None):
+            raise RuntimeError(2003, "Can't connect to MySQL server on 'db.example'")
+
+        sys.modules["db_module"].get_conn = broken
+        _, body = self.run_script("export.html", "")
+        page = body.decode("utf-8")
+        self.assertIn("Erreur de lecture de la base de données", page)
+        self.assertNotIn("db.example", page)
+
+
+@unittest.skipUnless(os.environ.get("SUSANOO_TEST_MARIADB"), "needs SUSANOO_TEST_MARIADB=host:port:user:password")
+class MariaDBExportTest(unittest.TestCase):
+    """The queries of csv_export.py run by MariaDB, in a database created with bin/db_initialization1_tables.sql and
+    the migrations (as on the NAS and the Pis), dropped afterwards. The server's time zone must be the tests'
+    (Europe/Paris: its clocks change in the fixtures)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import pymysql
+        host, port, user, password = os.environ["SUSANOO_TEST_MARIADB"].split(":", 3)
+        cls.database = "susanoo_export_test_%d" % os.getpid()
+        cls.conn = pymysql.connect(host=host, port=int(port), user=user, password=password, autocommit=True,
+                                   client_flag=pymysql.constants.CLIENT.MULTI_STATEMENTS)
+        cls.zone = timezone("Europe/Paris")
+        if not cls.zone.__enter__():
+            raise unittest.SkipTest("needs time.tzset()")
+        curs = cls.conn.cursor()
+        curs.execute("CREATE DATABASE " + cls.database)
+        curs.execute("USE " + cls.database)
+        for path in [os.path.join(REPOSITORY, "bin", "db_initialization1_tables.sql")] + \
+                sorted(glob.glob(os.path.join(REPOSITORY, "bin", "db_migrations", "*.sql"))):
+            with open(path, encoding="utf-8") as source:
+                curs.execute(source.read())
+            while curs.nextset():
+                pass
+        curs.execute("SELECT @@system_time_zone, FROM_UNIXTIME(1792890000)")
+        zone, converted = curs.fetchone()
+        if str(converted) != "2026-10-25 02:00:00":  # the second 02:00 of the day the clocks go back (CET)
+            raise unittest.SkipTest("the server's time zone is %s, not Europe/Paris" % zone)
+        curs.execute("SET SESSION group_concat_max_len = %s", (csv_export.GROUP_CONCAT_BYTES,))
+        curs.executemany("INSERT INTO sensors (name, priority, sensor_label, decimals, cumulative, unit, consolidated,"
+                         " sensor_type, graph_kind) VALUES (%s, %s, %s, %s, false, %s, '900', 'test', %s)",
+                         [("temp", 90, "Température", 1, "°C", None), ("wdir", 66, "Vent", 0, "°", "direction"),
+                          ("cam", 0, "Caméra", 0, "picture", None)])
+        rows = []
+        # 24 and 25 October 2026: every 10 min (the clocks go back at 03:00 on the 25th: a day of 25 hours)
+        for epoch in range(midnight(2026, 10, 24), midnight(2026, 10, 26), 600):
+            rows.append((epoch, round(10 + (epoch - midnight(2026, 10, 24)) / 3600.0 / 10, 1), "temp"))
+            rows.append((epoch, 350.0 if epoch // 600 % 2 else 20.0, "wdir"))  # around the north
+        rows.append((midnight(2026, 10, 24) + 30, 30.0, "temp"))  # a second measure in the first minute
+        rows.append((midnight(2026, 10, 24) + 1500, None, "temp"))  # a NULL measure: no shift of the columns
+        curs.executemany("INSERT INTO raw_measures (epochtimestamp, measure, sensor) VALUES (%s, %s, %s)", rows)
+        cls.curs = curs
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.curs.execute("DROP DATABASE " + cls.database)
+        cls.conn.close()
+        cls.zone.__exit__(None, None, None)
+
+    def sensors(self):
+        return {sensor["name"]: sensor for sensor in csv_export.read_sensors(self.curs)}
+
+    def lines(self, names, step, minmax, start, end):
+        sensors = [self.sensors()[name] for name in names]
+        result = []
+        for chunk_start, chunk_end, offset in csv_export.chunks(start, end, step):
+            result += csv_export.chunk_lines(self.curs, sensors, step, minmax, chunk_start, chunk_end, offset)
+        return result
+
+    def test_sensors_and_spans(self):
+        sensors = self.sensors()
+        self.assertEqual(["temp", "wdir"], list(sensors))  # not the camera
+        self.assertEqual((True, 0), (sensors["wdir"]["direction"], sensors["wdir"]["decimals"]))
+        spans = csv_export.read_spans(self.curs, {"temp", "wdir"})
+        self.assertEqual((midnight(2026, 10, 24), midnight(2026, 10, 26) - 600, 600), spans["wdir"])
+
+    def test_every_measure(self):
+        # Two measures in a minute: their average; a NULL one: empty columns, the next ones in place
+        lines = self.lines(["temp", "wdir"], 60, True, midnight(2026, 10, 24), midnight(2026, 10, 24) + 1800)
+        self.assertEqual(["2026-10-24 00:00;20.0;20", "2026-10-24 00:10;10.0;350", "2026-10-24 00:20;10.0;20",
+                          "2026-10-24 00:25;;"], lines)
+        self.assertEqual(["2026-10-24 00:20;10.0", "2026-10-24 00:25;"],  # one sensor: the lines as MariaDB wrote them
+                         self.lines(["temp"], 60, False, midnight(2026, 10, 24) + 1200, midnight(2026, 10, 24) + 1800))
+
+    def test_daily_buckets_across_the_change_of_time(self):
+        lines = self.lines(["temp", "wdir"], DAY, True, midnight(2026, 10, 24), midnight(2026, 10, 26))
+        self.assertEqual(2, len(lines))
+        day, average, low, high, direction = lines[1].split(";")
+        self.assertEqual(("2026-10-25", "12.4", "14.9"), (day, low, high))  # 25 hours (else 14.8 at most)
+        self.assertEqual(150, sum(1 for line in self.lines(["temp"], 600, False, midnight(2026, 10, 25),
+                                                           midnight(2026, 10, 26))))
+        self.assertEqual("5.0", direction)  # 20° and 350°: 5°, not 185° (the average of the degrees)
+        self.assertEqual(["2026-10-24;11.32;10.0;30.0"], self.lines(["temp"], DAY, True, midnight(2026, 10, 24),
+                                                                    midnight(2026, 10, 25)))
+
+    def test_hourly_buckets(self):
+        lines = self.lines(["temp"], 3600, True, midnight(2026, 10, 25), midnight(2026, 10, 26))
+        self.assertEqual(25, len(lines))
+        self.assertEqual(["2026-10-25 02:00", "2026-10-25 02:00"], [line[:16] for line in lines[2:4]])  # twice
+        self.assertEqual("2026-10-25 00:00;12.43;12.4;12.5", lines[0])

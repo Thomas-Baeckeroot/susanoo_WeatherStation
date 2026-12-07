@@ -16,6 +16,17 @@ jobs:
     runs-on: ubuntu-24.04-arm
     container: debian:trixie
     timeout-minutes: 10
+    # A disposable MariaDB, the NAS's version, for the queries of the export (test_export.py): its databases are
+    # created from bin/db_initialization1_tables.sql and the migrations. Its time zone is the tests' (clock changes)
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: test
+          TZ: Europe/Paris
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - name: Install Python
         run: |
@@ -29,4 +40,5 @@ jobs:
         run: |
           useradd --create-home tester
           chown -R tester: .
-          runuser -u tester -- python3 -m unittest discover -s src/test/py -v
+          runuser -u tester -- env SUSANOO_TEST_MARIADB=mariadb:3306:root:test \
+              python3 -m unittest discover -s src/test/py -v

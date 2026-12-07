@@ -33,6 +33,7 @@ const state = {
     geometry: null,  // scales of the last drawing, for the cursor
     drag: null,  // start (x) of a mouse selection, for zooming
     page: null,  // language, site's title and texts, from measures.json
+    exportPage: false,  // the export page is in the web root (measures.json): linked with the sensor and period
 };
 
 const $ = (id) => document.getElementById(id);
@@ -707,6 +708,24 @@ function updateControls() {
     // Written once the page's texts are known
     $("range").textContent = state.page ? formatDateTime(end - state.span) + " → " +
         (state.end === null ? text("until_now") : formatDateTime(end)) : "";
+    updateExportLink(end);
+}
+
+// A local date "YYYY-MM-DD", as the export page's
+function dateValue(epoch) {
+    const date = new Date(epoch * 1000);
+    return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+}
+
+// The export page with the sensor and the days of the period shown
+function updateExportLink(end) {
+    const link = $("export");
+    link.hidden = !state.exportPage || !state.sensor;
+    if (!link.hidden) {
+        const params = new URLSearchParams({sensor: state.sensor, from: dateValue(end - state.span),
+            to: dateValue(end - 1)});
+        link.href = "../export.html?" + params.toString();
+    }
 }
 
 async function load() {
@@ -735,6 +754,7 @@ async function load() {
         }
         const data = await response.json();
         applyPage(data.page);
+        state.exportPage = Boolean(data.export);
         if (data.sensors) {
             fillSensors(data.sensors, data.sensor ? data.sensor.name : state.sensor);
         }

@@ -352,7 +352,9 @@ def main():
           '<div class="page">\n'
           '<header class="top"><h1>' + title + '</h1>' + updated +
           '<div class="actions"><a class="button" id="refresh" href="index.html">↻ ' +
-          escape_html(texts("home.refresh")) + '</a>'
+          escape_html(texts("home.refresh")) + '</a>' +
+          ('<a class="button" href="export.html">⬇ ' + escape_html(texts("home.export")) + '</a>'
+           if EXPORT_PAGE_AVAILABLE else "") +
           '<button type="button" id="customise" hidden>' + escape_html(texts("home.customise")) +
           '</button></div></header>\n'
           '<div class="edit-bar" id="edit-bar"></div>\n' +
@@ -367,6 +369,8 @@ def main():
 # The graph page needs its links in the web root (bin/create_server_pages.sh, re-run after a 'git pull' that adds
 # pages): until then, tiles link to the large SVG graph. Paths relative to the server's working directory
 GRAPH_PAGE_AVAILABLE = os.path.exists("html/graph.html") and os.path.exists("measures.json")
+# Likewise the export page: no link until it is there
+EXPORT_PAGE_AVAILABLE = os.path.exists("export.html") and os.path.exists("export.csv")
 
 if __name__ == "__main__":
     main()

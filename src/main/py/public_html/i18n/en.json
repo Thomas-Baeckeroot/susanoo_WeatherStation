@@ -11,6 +11,7 @@
     "weekday_date_year": "{wd} {d} {mon} {yyyy}",
     "hour": "{H}:00",
     "month_year": "{mon} {yyyy}",
+    "decimal": ".",
     "days": ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
     "compass": ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
@@ -33,7 +34,8 @@
     "no_photo_yet": "No photo yet",
     "refresh": "Refresh",
     "customise": "Customise",
-    "database_error": "Error reading the database: values unavailable."
+    "database_error": "Error reading the database: values unavailable.",
+    "export": "Export"
   },
   "customise": {
     "customise": "Customise",
@@ -74,6 +76,8 @@
     "title": "Graph",
     "home": "home",
     "sensor": "Sensor:",
+    "export": "Export",
+    "export_title": "Download these measures as a CSV file",
     "spans_label": "Period shown",
     "spans": {
       "86400": "24 h",
@@ -112,6 +116,43 @@
     "no_pictures": "No pictures for this date!",
     "loading": "loading…",
     "picture": "Picture of the camera"
+  },
+  "export": {
+    "title": "Export the data",
+    "intro": "Download the measures as a CSV file, which Excel, LibreOffice or Numbers open directly: a row per time, a column per sensor.",
+    "sensors": "Sensors",
+    "all": "All",
+    "none": "None",
+    "since": "since {date}",
+    "between": "{first} to {last}",
+    "period": "Period",
+    "from": "From",
+    "to": "to",
+    "all_period": "All",
+    "values": "Values",
+    "steps": {
+      "60": "Every measure (to the minute)",
+      "600": "Averages over 10 minutes",
+      "3600": "Hourly averages",
+      "86400": "Daily averages"
+    },
+    "minmax": "With the minimum and maximum",
+    "estimate": "About {rows} rows and {columns} columns ({size}).",
+    "slow": "About {measures} measures to read: the file may take a few minutes to arrive.",
+    "too_many_rows": "About {rows} rows: more than Excel opens ({max}). Choose a shorter period or averages.",
+    "no_sensor": "Choose at least one sensor.",
+    "bad_period": "Invalid period: choose a start date on or before the end date.",
+    "size_kb": "{size} kB",
+    "size_mb": "{size} MB",
+    "download": "Download (CSV)",
+    "note": "Times are the station's local time. Columns are separated by “{separator}” and the decimal mark is “{decimal}”, as spreadsheets expect in the language of this page.",
+    "date_column": "Date",
+    "column_average": "{sensor} average",
+    "column_min": "{sensor} min",
+    "column_max": "{sensor} max",
+    "file_name": "weather",
+    "interrupted": "Export incomplete: the server could not read the rest of the period. Try again, or choose a shorter period.",
+    "back": "Back"
   },
   "errors": {
     "graph": "Error",

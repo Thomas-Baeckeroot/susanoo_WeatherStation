@@ -7,9 +7,12 @@ Kept compatible with Python 3.7 (system python3 of the Raspberry Pis) and free o
 """
 
 import collections
+import contextlib
 import datetime
+import fcntl
 import logging
 import math
+import os
 import re
 import time
 
@@ -29,6 +32,10 @@ MAX_MEASURE_INTERVAL = 3600
 # Longer periods are read in chunks: past about a month, MariaDB reads every index entry of the sensor
 # ('ref' access) instead of the time range, e.g. 9 s instead of 4.7 s for a year on a Pi 4
 CHUNK_SECONDS = 30 * 86400
+# Periods read in chunks keep the disks busy for seconds, and anyone on the internet can ask for them (graphs of
+# measures.json, files of export.csv): at most this many at once (the index page shares the disks). Further
+# requests get an answer at once instead of piling up.
+LONG_READS_AT_ONCE = 2
 # Buckets of a day or more only use one measure per SAMPLE_SECONDS (about 10 times fewer rows to read):
 # enough for daily average, min and max. Measures are taken at any second of their minute; the WeatherLink
 # cloud's records are at whole multiples of their interval (5 or 15 min): every other one is kept
@@ -60,6 +67,40 @@ GraphSettings = collections.namedtuple("GraphSettings", "min_range bands kind fl
 NO_SETTINGS = GraphSettings(None, (), None, None, None)
 
 log = logging.getLogger("chart")
+
+
+@contextlib.contextmanager
+def long_read_slot(home, needed):
+    """Yields True while holding one of the LONG_READS_AT_ONCE slots (when `needed`), False when all are taken.
+
+    The slots are locked files (flock) in the web user's `home`: released when closed, or by the OS if the process
+    dies. Without a folder or files for them that the web user can write (e.g. left by another user), reads are
+    not limited rather than refused."""
+    if not needed:
+        yield True
+        return
+    folder = os.path.join(home, ".cache", "measures-json-slots")
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        log.warning("No folder %s: long reads not limited", folder)
+        yield True
+        return
+    for slot in range(LONG_READS_AT_ONCE):
+        try:
+            lock_file = open(os.path.join(folder, "%d.lock" % slot), "w")
+        except OSError as error:
+            log.warning("Long reads not limited: %s", error)
+            yield True
+            return
+        with lock_file:
+            try:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            yield True
+            return
+    yield False
 
 
 def bucket_step(start, end, points):

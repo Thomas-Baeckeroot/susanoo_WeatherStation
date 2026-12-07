@@ -39,7 +39,7 @@
             justify-content: space-between;
             margin-bottom: 8px;
         }
-        a.home {
+        a.home, a.export {
             color: var(--text);
         }
         select, button {
@@ -175,7 +175,11 @@
 <div class="page">
     <header>
         <a class="home" href="../index.html">← <span data-text="home">home</span></a>
-        <label><span data-text="sensor">Sensor:</span> <select id="sensor"></select></label>
+        <div class="group">
+            <a id="export" class="export" href="../export.html" title="Download these measures as a CSV file"
+               data-title="export_title" hidden>⬇ <span data-text="export">Export</span></a>
+            <label><span data-text="sensor">Sensor:</span> <select id="sensor"></select></label>
+        </div>
     </header>
     <div class="card">
         <div class="summary">
