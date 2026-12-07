@@ -155,12 +155,18 @@ class FakeCursor:
         return self.rows[0] if self.rows else None
 
 
-class Texts:
-    """i18n.Texts of a language, as the CGI scripts get them."""
+class CancelledDownload(io.BytesIO):
+    """The output of a CGI script whose visitor leaves after `writes` writes (e.g. the headers and the header line)."""
 
-    @staticmethod
-    def of(code):
-        return i18n.Texts(code)
+    def __init__(self, writes=2):
+        super().__init__()
+        self.left = writes
+
+    def write(self, data):
+        if self.left <= 0:
+            raise BrokenPipeError(32, "Broken pipe")
+        self.left -= 1
+        return super().write(data)
 
 
 class CsvExportTest(unittest.TestCase):
@@ -305,6 +311,7 @@ class ExportScriptsTest(unittest.TestCase):
         with contextlib.redirect_stdout(stdout):
             module.main()
             stdout.flush()
+        stdout.detach()  # else closing the wrapper (garbage collected) closes `raw`, read below and by the caller
         if output is not None:
             return None, None
         head, _, body = raw.getvalue().replace(b"\r\n\r\n", b"\n\n", 1).partition(b"\n\n")
@@ -369,9 +376,11 @@ class ExportScriptsTest(unittest.TestCase):
         page = self.error_page("sensor=temp_ext,old&from=" + self.days_ago(3000) + "&to=" + today)
         self.assertIn(" lignes : plus qu&#x27;Excel n&#x27;en ouvre (1048575)", page)
         self.assertIn('<a href="export.html" onclick="history.back(); return false;">← Retour</a>', page)
-        # temp_ext alone: measured for 400 days, ~576 000 lines (none before its first measure): served
-        head, _ = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(3000) + "&to=" + today)
-        self.assertIn("text/csv", head)
+        # temp_ext alone: measured for 400 days, ~576 000 lines (none before its first measure): served (its
+        # headers and header line only: the visitor leaves, as reading it all with FakeCursor takes a minute on the NAS)
+        output = CancelledDownload()
+        self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(3000) + "&to=" + today, output=output)
+        self.assertTrue(output.getvalue().startswith(b"Content-Type: text/csv"))
 
     def test_long_exports_limited(self):
         folder = os.path.join(self.home, ".cache", "measures-json-slots")
@@ -407,17 +416,11 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertIn("db.example", "\n".join(logs.output))
 
     def test_download_cancelled(self):
-        class Gone(io.BytesIO):
-            writes = 0
-
-            def write(self, data):
-                Gone.writes += 1
-                if Gone.writes > 2:  # the headers and the header line, then the visitor leaves
-                    raise BrokenPipeError(32, "Broken pipe")
-                return super().write(data)
-
+        # The headers and the header line written, then the visitor leaves: the reading stops after its first chunk
+        output = CancelledDownload()
         self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(30) + "&to=" + self.days_ago(0),
-                        output=Gone())
+                        output=output)
+        self.assertIn(b"\r\n\xef\xbb\xbfDate;", output.getvalue())
         self.assertEqual(1, len([sql for sql, _ in self.queries if sql.startswith("SELECT GROUP_CONCAT")]))
 
     def test_export_page(self):
