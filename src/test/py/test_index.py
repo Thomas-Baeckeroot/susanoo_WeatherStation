@@ -247,7 +247,8 @@ class IndexTest(unittest.TestCase):
         self.assertIn("<title>Météo &lt;St Benoît&gt; 100 %</title>", page)
         self.assertIn("<h1>Météo &lt;St Benoît&gt; 100 %</h1>", page)
         texts = self.page_texts(page)
-        self.assertEqual({"en", "es", "fr", "hi", "ja", "pt", "zh"}, set(texts["languages"]))  # the catalogues
+        # The catalogues
+        self.assertEqual({"de", "en", "es", "fr", "hi", "it", "ja", "pt", "zh"}, set(texts["languages"]))
         self.assertEqual(("Français", "fr", "fr", "lang"),
                          (texts["languages"]["fr"], texts["language"], texts["site_language"], texts["cookie"]))
 

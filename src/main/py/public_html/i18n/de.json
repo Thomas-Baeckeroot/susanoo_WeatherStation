@@ -1,0 +1,124 @@
+{
+  "language": "Deutsch",
+  "site": {
+    "title": "Wetterstation"
+  },
+  "format": {
+    "time": "{HH}:{MM}",
+    "time_seconds": "{HH}:{MM}:{SS}",
+    "date": "{d}.{m}.",
+    "date_year": "{d}.{m}.{yyyy}",
+    "weekday_date": "{wd} {d}.{m}.",
+    "weekday_date_year": "{wd} {d}.{m}.{yyyy}",
+    "hour": "{H}:00",
+    "month_year": "{mon} {yyyy}",
+    "days": ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."],
+    "months": ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."],
+    "compass": ["N", "NNO", "NO", "ONO", "O", "OSO", "SO", "SSO", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+  },
+  "groups": {
+    "outdoor": "Draußen",
+    "sun": "Sonne",
+    "wind": "Wind",
+    "rain": "Regen",
+    "technical": "Technik",
+    "sensors": "Sensoren",
+    "photos": "Fotos"
+  },
+  "home": {
+    "last_reading": "Letzte Messung: {date} um {time}",
+    "no_recent_reading": "Keine aktuelle Messung",
+    "measured_at": "Gemessen am {date} um {time}",
+    "date_time": "{date}, {time}",
+    "no_recent_value": "keine aktuelle Messung",
+    "no_photo_yet": "Noch kein Foto",
+    "refresh": "Aktualisieren",
+    "customise": "Anpassen",
+    "database_error": "Fehler beim Lesen der Datenbank: Werte nicht verfügbar."
+  },
+  "customise": {
+    "customise": "Anpassen",
+    "done": "Fertig",
+    "reset": "Zurücksetzen",
+    "hint": "Gruppen, Sensoren und Fotos verschieben, ihre Gruppe ändern (über ihr Menü) oder eigene Gruppen anlegen, nicht benötigte ausblenden; ein Klick auf den Namen einer Gruppe klappt sie zu. Diese Einstellungen bleiben in diesem Browser.",
+    "new_group": "Neue Gruppe (z. B. Favoriten)",
+    "create": "Gruppe anlegen",
+    "group_name": "Name der Gruppe",
+    "delete_group": "Gruppe löschen (ihre Sensoren kehren in ihre Gruppe zurück)",
+    "empty_group": "Leere Gruppe: im Menü eines Sensors oder Fotos auswählen, um es hierher zu verschieben.",
+    "group": "Gruppe",
+    "up": "Gruppe nach oben",
+    "down": "Gruppe nach unten",
+    "before": "Nach vorne",
+    "after": "Nach hinten",
+    "hide": "Ausblenden",
+    "show": "Einblenden",
+    "photo_size": "Größe aller Fotos",
+    "photo_sizes": {
+      "small": "Alle: klein",
+      "medium": "Alle: mittel",
+      "large": "Alle: groß",
+      "full": "Alle: volle Breite"
+    },
+    "own_size": "Größe dieses Fotos",
+    "own_sizes": {
+      "small": "Klein",
+      "medium": "Mittel",
+      "large": "Groß",
+      "full": "Volle Breite"
+    },
+    "language": "Sprache",
+    "site_language": "{name} (Website)",
+    "refreshing": "Wird aktualisiert…"
+  },
+  "graph": {
+    "title": "Diagramm",
+    "home": "Startseite",
+    "sensor": "Sensor:",
+    "spans_label": "Angezeigter Zeitraum",
+    "spans": {
+      "86400": "24 Std.",
+      "259200": "3 Tage",
+      "604800": "7 Tage",
+      "2592000": "30 Tage",
+      "31536000": "1 Jahr"
+    },
+    "previous": "Vorheriger Zeitraum (←)",
+    "next": "Nächster Zeitraum (→)",
+    "now": "Jetzt",
+    "now_title": "Bis jetzt (Ende)",
+    "until_now": "jetzt",
+    "chart_label": "Diagramm der Messwerte",
+    "loading": "Wird geladen…",
+    "hint": "Zeigen oder tippen: Wert zu einem Zeitpunkt. Mit der Maus ziehen: Zeitraum vergrößern. Pfeile ← →: vorheriger / nächster Zeitraum.",
+    "no_data": "Keine Messwerte in diesem Zeitraum",
+    "no_measure": "Keine Messwerte",
+    "no_recent_value": "keine aktuelle Messung",
+    "min": "Min",
+    "max": "Max",
+    "average": "Mittel",
+    "measures": "{count} Messwerte",
+    "sampled": "(einer alle {minutes} min)",
+    "mean_direction": "Mittlere Richtung",
+    "steadiness": "Beständigkeit",
+    "tooltip_steadiness": "Beständigkeit {percent} %",
+    "tooltip_range": "min {min} · max {max}",
+    "load_failed": "Messwerte konnten nicht geladen werden ({error})"
+  },
+  "capture": {
+    "title": "Bilder",
+    "home": "Startseite",
+    "play": "Tagesbilder in Schleife abspielen (Leertaste)",
+    "pause": "Pause (Leertaste)",
+    "no_pictures": "Keine Bilder für dieses Datum!",
+    "loading": "wird geladen…",
+    "picture": "Bild der Kamera"
+  },
+  "errors": {
+    "graph": "Fehler",
+    "unknown_sensor": "Unbekannter Sensor: {name}",
+    "busy": "Der Server liest bereits andere lange Zeiträume: bitte gleich noch einmal versuchen",
+    "too_long": "Anfrage zu lang: einen kürzeren Zeitraum wählen",
+    "server": "Serverfehler (Details in seinem Protokoll)"
+  }
+}

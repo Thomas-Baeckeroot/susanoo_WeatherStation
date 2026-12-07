@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.abspath(PUBLIC_HTML))
 
 import i18n  # noqa: E402
 
-LANGUAGES = {"en", "fr", "es", "pt", "zh", "ja", "hi"}
+LANGUAGES = {"en", "fr", "de", "es", "it", "pt", "zh", "ja", "hi"}
 # Fields of the date patterns (format.*), as i18n.Texts.local() and html/graph.js local() fill them
 DATE_FIELDS = {"d", "dd", "m", "mm", "mon", "yyyy", "wd", "H", "HH", "MM", "SS"}
 FIELD = re.compile(r"\{(\w+)\}")
@@ -82,6 +82,8 @@ class CataloguesTest(unittest.TestCase):
                                                       time=i18n.Texts().local("time", epoch)))
         self.assertEqual("12月6日(日)", i18n.Texts("ja").local("weekday_date", epoch))
         self.assertEqual("2026年12月6日 周日", i18n.Texts("zh").local("weekday_date_year", epoch))
+        self.assertEqual("So. 6.12.", i18n.Texts("de").local("weekday_date", epoch))
+        self.assertEqual("dom 6/12/2026", i18n.Texts("it").local("weekday_date_year", epoch))
         self.assertEqual("8h", i18n.Texts("fr").local("hour", epoch))
         self.assertEqual("08:05:09", i18n.Texts("hi").local("time_seconds", epoch))
 
@@ -104,7 +106,7 @@ class LanguageOfRequestTest(unittest.TestCase):
         self.assertEqual("pt", i18n.for_request(lambda: site, {"HTTP_COOKIE": "a=1; lang=pt; b=2"}).code)
         self.assertEqual("fr", i18n.for_request(lambda: site, {"HTTP_COOKIE": "lang=pt"}).site_code)
         # A choice without a catalogue, or not a language's code: the site's
-        for cookie in ("lang=de", "lang=../../etc/passwd", "lang=", "xlang=pt", "lang=pt/x"):
+        for cookie in ("lang=ko", "lang=../../etc/passwd", "lang=", "xlang=pt", "lang=pt/x"):
             with self.subTest(cookie):
                 self.assertEqual("fr", i18n.for_request(lambda: site, {"HTTP_COOKIE": cookie}).code)
         # The site's language unknown too: English

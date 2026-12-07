@@ -816,7 +816,7 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertEqual(("ja", "不明なセンサー：nope"), (data["page"]["language"], data["error"]))
         os.environ["HTTP_COOKIE"] = "lang=../../etc/passwd"
         self.assertEqual("fr", json.loads(self.run_script("measures.json", "sensor=nope")[1])["page"]["language"])
-        os.environ["HTTP_COOKIE"] = "lang=de"
+        os.environ["HTTP_COOKIE"] = "lang=ko"
         self.assertEqual("fr", json.loads(self.run_script("measures.json", "sensor=nope")[1])["page"]["language"])
 
     def test_measures_json_clamps_parameters(self):
