@@ -29,7 +29,8 @@ def get_home():
 def get_config():
     # Function copied from utils.py
     config = configparser.ConfigParser()
-    config.read(get_home() + '/.config/susanoo_WeatherStation.conf')
+    # UTF-8 whatever the locale of the server (e.g. a Title with accents)
+    config.read(get_home() + '/.config/susanoo_WeatherStation.conf', encoding="utf-8")
     return config
 
 

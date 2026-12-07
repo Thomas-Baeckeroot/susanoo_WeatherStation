@@ -1,0 +1,32 @@
+# Tests (src/test/py) on each push and pull request, with the Python of the current Raspberry Pi OS, the main
+# target: Debian 13 "trixie" (Python 3.13 and its python3-pymysql, needed by server3.py), on an ARM runner like a Pi.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    # A pull request from a branch of this repository is already tested by its push: only those from forks here
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    timeout-minutes: 10
+    steps:
+      - name: Install Python
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3 python3-pymysql
+          python3 --version
+      - uses: actions/checkout@v5
+      # Not as root: http.server runs the CGI scripts as 'nobody' when started by root, and they could then not
+      # be read in the tests' private temporary folders
+      - name: Tests
+        run: |
+          useradd --create-home tester
+          chown -R tester: .
+          runuser -u tester -- python3 -m unittest discover -s src/test/py -v

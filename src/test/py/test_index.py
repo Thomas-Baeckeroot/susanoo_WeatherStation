@@ -4,9 +4,11 @@ Run from the repository root:
     /usr/local/share/susanoo-py-venv/bin/python3 -m unittest discover -s src/test/py -p test_index.py -v
 """
 import calendar
+import configparser
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import re
 import shutil
@@ -86,12 +88,17 @@ class IndexTest(unittest.TestCase):
         fake_db.get_home = lambda: self.root
         fake_db.epoch_now = lambda: NOW
         fake_db.get_conn = lambda host=None: types.SimpleNamespace(cursor=Cursor, close=lambda: None)
+        # The web server's config: a site in French (the texts expected below)
+        self.config = configparser.ConfigParser()
+        self.config.read_string("[DEFAULT]\nLanguage = fr\n")
+        fake_db.get_config = lambda: self.config
         self.saved_db_module = sys.modules.get("db_module")
         sys.modules["db_module"] = fake_db
 
     def tearDown(self):
         os.chdir(self.saved_cwd)
         Cursor.missing_migrations, Cursor.wind_dir, Cursor.failing = (), 337.0, False
+        os.environ.pop("HTTP_COOKIE", None)
         if self.saved_db_module is None:
             sys.modules.pop("db_module", None)
         else:
@@ -198,8 +205,8 @@ class IndexTest(unittest.TestCase):
         self.assertIn('classList.add("arranging")', page)  # blocks hidden while tiles are moved between groups
         self.assertIn("function moveItem", page)
         self.assertIn("function loadThumbnails", page)
-        self.assertEqual(2, page.count("<script>"))
-        self.assertEqual(2, page.count("</script>"))  # none closed early by the scripts' text
+        self.assertEqual(3, page.count("<script>"))  # choices, texts, html/home.js
+        self.assertEqual(3, page.count("</script>"))  # none closed early by the scripts' text
         self.assertIn(".tiles {", page)  # html/home.css
 
     def test_thumbnails_in_one_request_once_linked(self):
@@ -213,6 +220,46 @@ class IndexTest(unittest.TestCase):
         os.remove(os.path.join(self.root, "measures.json"))
         self.assertIn('href="graph.svg?sensor=temp_ext&amp;maxepoch=' + str(NOW - 60) + '&amp;width=980"',
                       self.tile(self.page(), "temp_ext"))
+
+    def page_texts(self, page):
+        """What the page gives html/home.js: texts of the customisation, languages offered."""
+        found = re.search(r"window\.susanooTexts = (.*);\n</script>", page)
+        self.assertIsNotNone(found)
+        return json.loads(found.group(1))
+
+    def test_english_by_default(self):
+        self.config = configparser.ConfigParser()  # no language set
+        page = self.page()
+        self.assertIn('<html lang="en">', page)
+        self.assertIn("<title>Weather station</title>", page)
+        self.assertIn("Last reading: ", page)
+        self.assertIn('aria-expanded="true">Outdoor</button>', page)
+        self.assertIn('aria-expanded="true">Sensors</button>', page)
+        self.assertIn('<span class="value">NNW (337°)</span>', self.tile(page, "wind_dir"))
+        self.assertIn("no recent measure", self.tile(page, "pressure"))
+        self.assertIn('>Customise</button>', page)
+        self.assertEqual("Customise", self.page_texts(page)["customise"]["customise"])
+
+    def test_title_and_language_of_the_site(self):
+        self.config.read_string("[DEFAULT]\nTitle = Météo <St Benoît> 100 %\n")
+        page = self.page()
+        self.assertIn('<html lang="fr">', page)
+        self.assertIn("<title>Météo &lt;St Benoît&gt; 100 %</title>", page)
+        self.assertIn("<h1>Météo &lt;St Benoît&gt; 100 %</h1>", page)
+        texts = self.page_texts(page)
+        # The catalogues
+        self.assertEqual(["de", "en", "es", "fr", "hi", "it", "ja", "pt", "zh"], texts["languages"])
+        self.assertEqual(("fr", "fr", "lang"), (texts["language"], texts["site_language"], texts["cookie"]))
+
+    def test_language_chosen_by_the_visitor(self):
+        os.environ["HTTP_COOKIE"] = "lang=es"
+        page = self.page()
+        self.assertIn('<html lang="es">', page)
+        self.assertIn('aria-expanded="true">Exterior</button>', page)
+        self.assertIn("Última lectura: ", page)
+        self.assertEqual(("es", "fr"), (self.page_texts(page)["language"], self.page_texts(page)["site_language"]))
+        os.environ["HTTP_COOKIE"] = "lang=xx"  # no such catalogue: the site's
+        self.assertIn('<html lang="fr">', self.page())
 
     def test_database_error_still_gives_a_page(self):
         Cursor.failing = True

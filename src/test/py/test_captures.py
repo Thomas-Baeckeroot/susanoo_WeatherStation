@@ -2,6 +2,7 @@
 temporary web root. Run from the repository root with any python3 >= 3.7:
     python3 -m unittest discover -s src/test/py -p test_captures.py -v
 """
+import configparser
 import contextlib
 import importlib.util
 import io
@@ -39,6 +40,7 @@ class CapturesJsonTest(unittest.TestCase):
         os.chdir(web_root)
         fake_db = types.ModuleType("db_module")
         fake_db.get_home = lambda: self.root  # log file
+        fake_db.get_config = configparser.ConfigParser  # the web server's: no language set, English
         self.saved_db_module = sys.modules.get("db_module")
         sys.modules["db_module"] = fake_db
 
@@ -67,6 +69,16 @@ class CapturesJsonTest(unittest.TestCase):
         properties = data["picturesProperties"]
         self.assertEqual(("cam1", "2026", "11-28"),
                          (properties["sensor"], str(properties["year"]), properties["month_day"]))
+
+    def test_texts_of_the_page(self):
+        page = self.run_script("s=cam1&y=2026&m=11&d=28")["page"]
+        self.assertEqual(("en", "Weather station"), (page["language"], page["title"]))
+        self.assertEqual("Pause (Space)", page["texts"]["capture"]["pause"])
+        os.environ["HTTP_COOKIE"] = "lang=fr"  # the visitor's choice (home page)
+        try:
+            self.assertEqual("Pause (Espace)", self.run_script("s=cam1")["page"]["texts"]["capture"]["pause"])
+        finally:
+            os.environ.pop("HTTP_COOKIE")
 
     def test_defaults_skip_synology_index_folders(self):
         data = self.run_script("")

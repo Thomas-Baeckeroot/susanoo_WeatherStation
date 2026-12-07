@@ -1,0 +1,123 @@
+{
+  "site": {
+    "title": "Weather station"
+  },
+  "format": {
+    "time": "{HH}:{MM}",
+    "time_seconds": "{HH}:{MM}:{SS}",
+    "date": "{d} {mon}",
+    "date_year": "{d} {mon} {yyyy}",
+    "weekday_date": "{wd} {d} {mon}",
+    "weekday_date_year": "{wd} {d} {mon} {yyyy}",
+    "hour": "{H}:00",
+    "month_year": "{mon} {yyyy}",
+    "days": ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+    "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    "compass": ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+  },
+  "groups": {
+    "outdoor": "Outdoor",
+    "sun": "Sun",
+    "wind": "Wind",
+    "rain": "Rain",
+    "technical": "Technical",
+    "sensors": "Sensors",
+    "photos": "Photos"
+  },
+  "home": {
+    "last_reading": "Last reading: {date} at {time}",
+    "no_recent_reading": "No recent reading",
+    "measured_at": "Measured on {date} at {time}",
+    "date_time": "{date}, {time}",
+    "no_recent_value": "no recent measure",
+    "no_photo_yet": "No photo yet",
+    "refresh": "Refresh",
+    "customise": "Customise",
+    "database_error": "Error reading the database: values unavailable."
+  },
+  "customise": {
+    "customise": "Customise",
+    "done": "Done",
+    "reset": "Reset",
+    "hint": "Move the groups, sensors and photos, change their group (their menu) or create your own groups, hide those you do not need; a click on the name of a group folds it. These choices stay in this browser.",
+    "new_group": "New group (e.g. Favourites)",
+    "create": "Create the group",
+    "group_name": "Name of the group",
+    "delete_group": "Delete the group (its sensors go back to their group)",
+    "empty_group": "Empty group: choose it in the menu of a sensor or a photo to put it here.",
+    "group": "Group",
+    "up": "Move the group up",
+    "down": "Move the group down",
+    "before": "Move before",
+    "after": "Move after",
+    "hide": "Hide",
+    "show": "Show",
+    "photo_size": "Size of all the photos",
+    "photo_sizes": {
+      "small": "All: small",
+      "medium": "All: medium",
+      "large": "All: large",
+      "full": "All: full width"
+    },
+    "own_size": "Size of this photo",
+    "own_sizes": {
+      "small": "Small",
+      "medium": "Medium",
+      "large": "Large",
+      "full": "Full width"
+    },
+    "language": "Language",
+    "site_language": "{name} (site)",
+    "refreshing": "Refreshing…"
+  },
+  "graph": {
+    "title": "Graph",
+    "home": "home",
+    "sensor": "Sensor:",
+    "spans_label": "Period shown",
+    "spans": {
+      "86400": "24 h",
+      "259200": "3 d",
+      "604800": "7 d",
+      "2592000": "30 d",
+      "31536000": "1 year"
+    },
+    "previous": "Previous period (←)",
+    "next": "Next period (→)",
+    "now": "Now",
+    "now_title": "Up to now (End)",
+    "until_now": "now",
+    "chart_label": "Graph of the measures",
+    "loading": "Loading…",
+    "hint": "Hover or touch: value at a time. Drag with the mouse: zoom on a period. Arrows ← →: previous / next period.",
+    "no_data": "No measure in this period",
+    "no_measure": "No measure",
+    "no_recent_value": "no recent measure",
+    "min": "Min",
+    "max": "Max",
+    "average": "Average",
+    "measures": "{count} measures",
+    "sampled": "(one every {minutes} min)",
+    "mean_direction": "Mean direction",
+    "steadiness": "Steadiness",
+    "tooltip_steadiness": "steadiness {percent} %",
+    "tooltip_range": "min {min} · max {max}",
+    "load_failed": "Could not load the measures ({error})"
+  },
+  "capture": {
+    "title": "Pictures",
+    "home": "home",
+    "play": "Play the daylight pictures in a loop (Space)",
+    "pause": "Pause (Space)",
+    "no_pictures": "No pictures for this date!",
+    "loading": "loading…",
+    "picture": "Picture of the camera"
+  },
+  "errors": {
+    "graph": "Error",
+    "unknown_sensor": "Unknown sensor: {name}",
+    "busy": "The server is already reading other long periods: try again in a moment",
+    "too_long": "Request too long: try a shorter period",
+    "server": "Server error (details in its log)"
+  }
+}

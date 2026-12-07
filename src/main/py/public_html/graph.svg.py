@@ -6,7 +6,7 @@ SVG graph of one sensor over the 24 hours up to 'maxepoch' (default: now):
     graph.svg?sensor=temp_ext[&maxepoch=<epoch>][&width=<px>]
 Below 350 px wide (thumbnails): the line only, without text. The interactive graph page is
 html/graph.html; this image stays for older links, and for the home page's thumbnails while its web root has no
-thumbnails.json (which draws them all in one request).
+thumbnails.json (which draws them all in one request). Texts in the visitor's or the site's language (i18n.py).
 """
 
 import logging
@@ -16,6 +16,7 @@ import urllib.parse
 
 import chart
 import db_module
+import i18n
 
 logging.basicConfig(
     filename=db_module.get_home() + "/susanoo-web.log",
@@ -38,6 +39,7 @@ def int_parameter(parameters, name, default, low, high):
 
 def main():
     started = time.monotonic()
+    texts = i18n.for_request(db_module.get_config)
     parameters = urllib.parse.parse_qs(os.environ.get("QUERY_STRING", ""))
     sensor = parameters.get("sensor", [""])[0]
     width = int_parameter(parameters, "width", 500, 50, 4000)
@@ -65,17 +67,19 @@ def main():
         if tiny:
             svg = chart.sparkline_svg(buckets, start, end, step, width, height, title=label, **settings._asdict())
         else:
-            svg = chart.chart_svg(buckets, start, end, step, width, height, unit=unit, title=label,
+            svg = chart.chart_svg(buckets, start, end, step, width, height, unit=unit, title=label, texts=texts,
                                   **settings._asdict())
     except Exception:
         log.exception("Graph of sensor %r failed", sensor)
-        svg = chart.no_data_svg(width, height, title="Erreur")
+        svg = chart.no_data_svg(width, height, title=texts("errors.graph"), text=texts("errors.graph"))
         failed = True
 
     # The URL holds the end of the period: data before it hardly changes (late remote sync aside). An error
-    # (e.g. the database restarting) is never cached: the next load of the page must try again
+    # (e.g. the database restarting) is never cached: the next load of the page must try again. Its texts are in the
+    # visitor's language (cookie): a cached SVG is only used with the same cookie
     print("Content-Type: image/svg+xml; charset=utf-8")
     print("Cache-Control: no-store" if failed else "Cache-Control: max-age=300")
+    print("Vary: Cookie")
     print()
     print(svg)
     log.info("%s width=%d: %d buckets of %d s in %.2f s", sensor, width, len(buckets), step,

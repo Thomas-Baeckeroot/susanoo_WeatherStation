@@ -4,6 +4,7 @@ The database is replaced by a fake cursor: no MariaDB nor pymysql needed (the SQ
 Run from the repository root with any python3 >= 3.7:
     python3 -m unittest discover -s src/test/py -p test_chart.py -v
 """
+import configparser
 import contextlib
 import datetime
 import fcntl
@@ -22,6 +23,7 @@ PUBLIC_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..
 sys.path.insert(0, os.path.abspath(PUBLIC_HTML))
 
 import chart  # noqa: E402
+import i18n  # noqa: E402
 
 SVG = "{http://www.w3.org/2000/svg}"
 DAY = 86400
@@ -444,11 +446,14 @@ class DirectionTest(unittest.TestCase):
         self.assertEqual(4, merged[4])
 
     def test_compass_points(self):
-        self.assertEqual(["N", "N", "NNE", "E", "S", "O", "NNO", "N", "N"],
-                         [chart.compass_point(d) for d in (0, 11.2, 11.3, 90, 180, 270, 337, 349, 360)])
-        self.assertEqual("NO", chart.compass_point(-45))
-        self.assertEqual("NNO (337°)", chart.format_direction(337.0))
-        self.assertEqual("N (0°)", chart.format_direction(359.6))
+        english, french = i18n.Texts(), i18n.Texts("fr")
+        self.assertEqual(["N", "N", "NNE", "E", "S", "W", "NNW", "N", "N"],
+                         [english.compass_point(d) for d in (0, 11.2, 11.3, 90, 180, 270, 337, 349, 360)])
+        self.assertEqual("NW", english.compass_point(-45))
+        self.assertEqual("NNW (337°)", english.direction(337.0))
+        self.assertEqual("N (0°)", english.direction(359.6))
+        self.assertEqual("NNO (337°)", french.direction(337.0))  # O: ouest, west
+        self.assertEqual("北北西 (337°)", i18n.Texts("ja").direction(337.0))
 
     def test_svg_dots_on_a_compass_scale(self):
         start = 1764000000
@@ -468,9 +473,10 @@ class DirectionTest(unittest.TestCase):
             self.assertTrue(all(0 <= float(c.get("cy")) <= height for c in circles))
             self.assertFalse([r for r in root.iter(SVG + "rect") if r.get("fill") == "#abc"])  # no bands
         labels = [t.text for t in root.iter(SVG + "text")]
-        self.assertEqual(["N", "NE", "E", "SE", "S", "SO", "O", "NO", "N"], [l for l in labels if not l[0].isdigit()])
+        self.assertEqual(["N", "NE", "E", "SE", "S", "SW", "W", "NW", "N"], [l for l in labels if not l[0].isdigit()])
         self.assertNotIn("°", labels)
-        small = parse_svg(chart.chart_svg(buckets, start, start + DAY, 900, 300, 120, kind=chart.DIRECTION))
+        small = parse_svg(chart.chart_svg(buckets, start, start + DAY, 900, 300, 120, kind=chart.DIRECTION,
+                                          texts=i18n.Texts("fr")))
         self.assertEqual(["N", "E", "S", "O", "N"], [t.text for t in small.iter(SVG + "text") if not t.text[0].isdigit()])
 
 
@@ -502,20 +508,28 @@ class SvgTest(unittest.TestCase):
         root = parse_svg(chart.chart_svg(buckets, start, start + DAY, 120, 980, 392, unit="V"))
         labels = [text.text for text in root.iter(SVG + "text")]
         self.assertIn("V", labels)
-        self.assertTrue(any(label.endswith("h") for label in labels), labels)  # hours on the time scale
+        self.assertTrue(any(label.endswith(":00") for label in labels), labels)  # hours on the time scale
+        root = parse_svg(chart.chart_svg(buckets, start, start + DAY, 120, 980, 392, unit="V", texts=i18n.Texts("fr")))
+        self.assertTrue(any(text.text.endswith("h") for text in root.iter(SVG + "text")))  # in French: 14h
 
     def test_no_data(self):
         for function in (chart.sparkline_svg, chart.chart_svg):
             root = parse_svg(function([], 0, DAY, 900, 500, 200))
             self.assertEqual(1, len(list(root.iter(SVG + "text"))))
+        self.assertEqual("—", parse_svg(chart.sparkline_svg([], 0, DAY, 900, 500, 200)).find(SVG + "text").text)
+        large = parse_svg(chart.chart_svg([], 0, DAY, 900, 500, 200, texts=i18n.Texts("es")))
+        self.assertEqual("Sin medidas en este periodo", large.find(SVG + "text").text)
 
     def test_time_ticks_inside_the_period(self):
         start = 1764000000
         ticks = chart.time_ticks(start, start + DAY, 10)
         self.assertTrue(4 <= len(ticks) <= 10, ticks)
         self.assertTrue(all(start < epoch < start + DAY for epoch, _ in ticks))
-        week = chart.time_ticks(start, start + 7 * DAY, 8)
+        week = chart.time_ticks(start, start + 7 * DAY, 8, i18n.Texts("fr"))
         self.assertTrue(all("/" in label for _, label in week), week)  # dates only
+        with timezone("UTC") as changed:
+            if changed:
+                self.assertEqual("25 Nov", chart.time_ticks(start, start + 7 * DAY, 8)[0][1])  # English by default
 
     def rects(self, root):
         """(y, height, colour) of the colour bands (the white background of the plot left out)."""
@@ -616,6 +630,8 @@ class CgiScriptsTest(unittest.TestCase):
         fake_db.get_home = lambda: self.home
         fake_db.get_conn = lambda host=None: types.SimpleNamespace(
             cursor=lambda: FakeCursor(self.queries), close=lambda: None)
+        self.config = configparser.ConfigParser()  # the web server's: no language set, English
+        fake_db.get_config = lambda: self.config
         self.saved_db_module = sys.modules.get("db_module")
         sys.modules["db_module"] = fake_db
 
@@ -625,6 +641,7 @@ class CgiScriptsTest(unittest.TestCase):
         else:
             sys.modules["db_module"] = self.saved_db_module
         os.environ.pop("QUERY_STRING", None)
+        os.environ.pop("HTTP_COOKIE", None)
         import shutil
         shutil.rmtree(self.home, ignore_errors=True)
 
@@ -720,7 +737,7 @@ class CgiScriptsTest(unittest.TestCase):
         root = parse_svg(body)
         self.assertIsNone(root.find(SVG + "polyline"))
         self.assertEqual(DAY // 120, len(list(root.iter(SVG + "circle"))))  # a dot per bucket of 2 min
-        self.assertIn("SO", [t.text for t in root.iter(SVG + "text")])
+        self.assertIn("SW", [t.text for t in root.iter(SVG + "text")])
 
     def test_measures_json_graph_settings(self):
         data = json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])
@@ -778,6 +795,30 @@ class CgiScriptsTest(unittest.TestCase):
         self.assertIn("error", data)
         self.assertEqual(3, len(data["sensors"]))
 
+    def test_texts_in_the_site_or_the_visitor_language(self):
+        data = json.loads(self.run_script("measures.json", "sensor=nope")[1])
+        self.assertEqual("Unknown sensor: nope", data["error"])
+        self.assertEqual({"language": "en", "title": "Weather station"},
+                         {key: data["page"][key] for key in ("language", "title")})
+        self.assertEqual(["format", "graph"], sorted(data["page"]["texts"]))
+        # The site's language and title (web server's config)
+        self.config.read_string("[DEFAULT]\nLanguage = fr\nTitle = Météo 100 %\n")  # '%': not an interpolation
+        data = json.loads(self.run_script("measures.json", "sensor=temp_ext&end=1764086400&span=86400")[1])
+        self.assertEqual(("fr", "Météo 100 %"), (data["page"]["language"], data["page"]["title"]))
+        self.assertEqual("Graphique", data["page"]["texts"]["graph"]["title"])
+        self.assertEqual("Capteur inconnu : nope",
+                         json.loads(self.run_script("measures.json", "sensor=nope")[1])["error"])
+        root = parse_svg(self.run_script("graph.svg", "sensor=wind_dir&maxepoch=1764086399&width=980")[1])
+        self.assertIn("SO", [t.text for t in root.iter(SVG + "text")])
+        # The visitor's choice (cookie of the home page); one without a catalogue: the site's
+        os.environ["HTTP_COOKIE"] = "other=1; lang=ja"
+        data = json.loads(self.run_script("measures.json", "sensor=nope")[1])
+        self.assertEqual(("ja", "不明なセンサー：nope"), (data["page"]["language"], data["error"]))
+        os.environ["HTTP_COOKIE"] = "lang=../../etc/passwd"
+        self.assertEqual("fr", json.loads(self.run_script("measures.json", "sensor=nope")[1])["page"]["language"])
+        os.environ["HTTP_COOKIE"] = "lang=ko"
+        self.assertEqual("fr", json.loads(self.run_script("measures.json", "sensor=nope")[1])["page"]["language"])
+
     def test_measures_json_clamps_parameters(self):
         data = json.loads(self.run_script("measures.json", "end=1764086400&span=abc&points=999999")[1])
         self.assertEqual(86400, data["end"] - data["start"])
@@ -817,7 +858,7 @@ class CgiScriptsTest(unittest.TestCase):
             for lock_file in held:
                 fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             data = json.loads(self.run_script("measures.json", "sensor=temp_ext&span=31536000")[1])
-            self.assertIn("réessayez", data["error"])
+            self.assertIn("try again", data["error"])
             self.assertFalse(any("DIV" in sql for sql, _ in self.queries))
             data = json.loads(self.run_script("measures.json", "sensor=temp_ext&span=86400")[1])  # short: not limited
             self.assertNotIn("error", data)
@@ -864,7 +905,7 @@ class CgiScriptsTest(unittest.TestCase):
 
         try:
             FakeCursor.execute = failing((1969, "Query execution was interrupted (max_statement_time exceeded)"))
-            self.assertIn("trop longue", json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])["error"])
+            self.assertIn("too long", json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])["error"])
             FakeCursor.execute = failing((1146, "Table 'x' doesn't exist since 1969-12-31"))
             self.assertNotIn("trop longue", json.loads(self.run_script("measures.json", "sensor=temp_ext")[1])["error"])
         finally:

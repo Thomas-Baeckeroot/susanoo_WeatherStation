@@ -54,9 +54,9 @@ def start_video_capture():
     sys.stdout.flush()
 
     captured_success = False
-    capture_tentatives = 0
-    while not captured_success and capture_tentatives < 23:
-        capture_tentatives = capture_tentatives + 1
+    capture_attempts = 0
+    while not captured_success and capture_attempts < 23:
+        capture_attempts = capture_attempts + 1
         try:
             camera = picamera.PiCamera()
             # TODO This implementation is deprecated! Duplicated version sensors_functions.py:72 is preferable.
@@ -79,10 +79,10 @@ def start_video_capture():
             captured_success = True
         except picamera.exc.PiCameraMMALError:
             sys.stdout.write(".")
-            time.sleep(capture_tentatives)
+            time.sleep(capture_attempts)
 
     if not captured_success:
-        print("failed " + capture_tentatives + " times to take picture. Gave up!")
+        print("failed " + str(capture_attempts) + " times to take picture. Gave up!")
         sys.stdout.flush()
 
     GPIO.output(GPIO_IR_LIGHTS_RELAY_OUT, GPIO.HIGH)

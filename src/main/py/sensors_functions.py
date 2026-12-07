@@ -80,9 +80,9 @@ def take_picture(camera_name):
     brightness = config.getint("CAMERA:" + camera_name, "brightness", fallback=None)
     contrast = config.getint("CAMERA:" + camera_name, "contrast", fallback=None)
     resolution = config.get("CAMERA:" + camera_name, "resolution", fallback=None)
-    capture_tentatives = 0
-    while capture_tentatives < 23:
-        capture_tentatives = capture_tentatives + 1
+    capture_attempts = 0
+    while capture_attempts < 23:
+        capture_attempts = capture_attempts + 1
         try:
             camera = picamera.PiCamera()
 
@@ -123,9 +123,9 @@ def take_picture(camera_name):
             camera.close()
             return full_path_filename
         except picamera.exc.PiCameraMMALError:
-            log.warning(f"PiCameraMMALError - retrying ({capture_tentatives})")
-            time.sleep(capture_tentatives)
+            log.warning(f"PiCameraMMALError - retrying ({capture_attempts})")
+            time.sleep(capture_attempts)
 
-        # End of 'while not captured_success and capture_tentatives < 23:'
-    log.error("Failed " + str(capture_tentatives) + " times to take picture. Gave up!")
+        # End of 'while not captured_success and capture_attempts < 23:'
+    log.error("Failed " + str(capture_attempts) + " times to take picture. Gave up!")
     return None

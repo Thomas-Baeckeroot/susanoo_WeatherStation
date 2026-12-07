@@ -9,9 +9,10 @@ Kept light for the Raspberry Pis: one process, a few indexed queries, CSS and Ja
 (html/home.css, html/home.js: no link to create in the web root, no extra request). The pictures load first; the
 thumbnails then come in one request (thumbnails.json) for the tiles shown, drawn by the server as graph.svg's.
 Each visitor may reorder, fold or hide groups, tiles and photos, choose the size of each photo, move tiles and photos
-to other groups and create their own groups (e.g. "Favoris"): kept in their browser (localStorage), never sent to the server. Order, folding and hiding are CSS
-rules written before the first paint (BOOT_SCRIPT); moves and groups are done by html/home.js at the end of the
-page, the blocks hidden until then.
+to other groups and create their own groups (e.g. "Favourites"): kept in their browser (localStorage), never sent
+to the server. Order, folding and hiding are CSS rules written before the first paint (BOOT_SCRIPT); moves and
+groups are done by html/home.js at the end of the page, the blocks hidden until then.
+Texts in the visitor's language (cookie, chosen in the customisation), else the site's (i18n.py).
 """
 
 import calendar
@@ -26,6 +27,7 @@ import urllib.parse
 
 import chart
 import db_module
+import i18n
 
 HOME = db_module.get_home()
 logging.basicConfig(
@@ -34,7 +36,6 @@ logging.basicConfig(
     format='%(asctime)s %(levelname)-8.8s%(name)-14s (%(process)5d) %(message)s')
 log = logging.getLogger("index.html.py")
 
-TITLE = "Centrale météo St Benoît"
 # Files written into the page, next to this script (its real directory: the web root holds a link to it)
 PAGES_FOLDER = os.path.dirname(os.path.realpath(__file__))
 # Values older than this are listed with their time; sensors without a value since RECENT_SECONDS: "—"
@@ -43,11 +44,10 @@ RECENT_SECONDS = 2 * 86400
 # Priorities (sensors.priority): above MAJOR in bold, below MINOR in grey (a group whose sensors are all below
 # it is folded until the visitor opens it); HIDDEN or less: recorded, not listed (e.g. cameras)
 MAJOR, MINOR, HIDDEN = 70, 35, 10
-# Groups (sensors.home_group) with a name in the page's language; other keys are shown as they are
-GROUP_LABELS = {"outdoor": "Extérieur", "sun": "Soleil", "wind": "Vent", "rain": "Pluie",
-                "technical": "Technique"}
+# Groups (sensors.home_group) named in the page's language (groups.<key> of the catalogues); other keys are shown as
+# they are
+GROUP_KEYS = ("outdoor", "sun", "wind", "rain", "technical")
 UNGROUPED = "_sensors"  # key of the group of the sensors without one ("_": never a key of the database)
-UNGROUPED_LABEL = "Capteurs"
 PHOTOS = "_photos"
 # A picture's name holds its time, in UTC when marked "Z": tilleul_2026-12-06Z14-45-08.jpg
 PICTURE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})(.)(\d{2})-(\d{2})")
@@ -161,12 +161,12 @@ def optional_rows(curs, sql, params=()):
         return []
 
 
-def format_value(value, decimals, unit, direction):
+def format_value(value, decimals, unit, direction, texts):
     """HTML of a value with the sensor's decimals and unit, a direction as a compass point."""
     if value is None:
         return "—"
     if direction:
-        return escape_html(chart.format_direction(value))
+        return escape_html(texts.direction(value))
     try:
         if decimals is not None:
             text = "%.*f" % (max(0, min(int(decimals), 6)), value)
@@ -177,15 +177,14 @@ def format_value(value, decimals, unit, direction):
     return text + ('<span class="unit"> ' + escape_html(unit) + '</span>' if unit else "")
 
 
-def local_time(epoch, now):
-    """'15:40' today, else '5/12 15:40' (numbers only: the server's locale may be English)."""
-    moment = time.localtime(epoch)
-    if time.strftime("%Y%m%d", moment) == time.strftime("%Y%m%d", time.localtime(now)):
-        return time.strftime("%H:%M", moment)
-    return time.strftime("%-d/%m %H:%M", moment)
+def local_time(epoch, now, texts):
+    """'15:40' today, else e.g. '5/12 15:40' (patterns of the catalogue: the server's locale may be another)."""
+    if time.strftime("%Y%m%d", time.localtime(epoch)) == time.strftime("%Y%m%d", time.localtime(now)):
+        return texts.local("time", epoch)
+    return texts("home.date_time", date=texts.local("date", epoch), time=texts.local("time", epoch))
 
 
-def picture_time(path, now):
+def picture_time(path, now, texts):
     """Local time of a picture from its name, "" if it has none."""
     found = PICTURE_TIME.search(path or "")
     if not found:
@@ -194,25 +193,25 @@ def picture_time(path, now):
     fields = (int(year), int(month), int(day), int(hour), int(minute), 0)
     try:
         if separator == "Z":
-            return local_time(calendar.timegm(fields + (0, 0, 0)), now)
-        return local_time(time.mktime(fields + (0, 0, -1)), now)
+            return local_time(calendar.timegm(fields + (0, 0, 0)), now, texts)
+        return local_time(time.mktime(fields + (0, 0, -1)), now, texts)
     except (OverflowError, ValueError):
         return ""
 
 
-def tile_html(sensor, last, directions, end, now):
+def tile_html(sensor, last, directions, end, now, texts):
     name, priority = sensor["name"], sensor["priority"]
     classes = ["tile", "major" if priority > MAJOR else "minor" if priority < MINOR else ""]
     when, title, value_html = "", "", "—"
     if last is None:
         classes.append("empty")
-        when = "pas de mesure récente"
+        when = texts("home.no_recent_value")
     else:
         epoch, value = last
-        value_html = format_value(value, sensor["decimals"], sensor["unit"], name in directions)
-        title = time.strftime("Mesure du %-d/%m/%Y à %H:%M:%S", time.localtime(epoch))
+        value_html = format_value(value, sensor["decimals"], sensor["unit"], name in directions, texts)
+        title = texts("home.measured_at", date=texts.local("date_year", epoch), time=texts.local("time_seconds", epoch))
         if now - epoch > STALE_SECONDS:
-            when = local_time(epoch, now)
+            when = local_time(epoch, now, texts)
     href = ("html/graph.html?sensor=" + urllib.parse.quote(name) if GRAPH_PAGE_AVAILABLE else
             "graph.svg?sensor=" + urllib.parse.quote(name) + "&maxepoch=" + str(end) + "&width=980")
     return ('<div class="' + " ".join(c for c in classes if c) + '" data-sensor="' + escape_html(name) + '">'
@@ -225,24 +224,25 @@ def tile_html(sensor, last, directions, end, now):
             '</a></div>')
 
 
-def photo_html(camera, now):
+def photo_html(camera, now, texts):
     label, path = camera["label"], camera["path"]
     if not path:
         # No picture recorded yet (e.g. a new camera, or a remote one before its first copy)
         return ('<figure class="photo" data-sensor="' + escape_html(camera["name"]) + '">'
-                '<div class="none">Pas encore de photo</div><figcaption>' +
+                '<div class="none">' + escape_html(texts("home.no_photo_yet")) + '</div><figcaption>' +
                 escape_html(label) + '</figcaption></figure>')
     # Camera folder = first path component (sensor names are VARBINARY(8) and may be truncated). The labels and
     # paths may come from a remote station's database: escaped
     folder = path.split("/")[0]
-    taken = picture_time(path, now)
+    taken = picture_time(path, now, texts)
     return ('<figure class="photo" data-sensor="' + escape_html(camera["name"]) + '"><a href="html/capture.html?' +
             escape_html(urllib.parse.urlencode({"s": folder}, quote_via=urllib.parse.quote_plus)) + '">'
             # lazy: not loaded while hidden or in a folded group (the visitor's choices); at once when shown
             '<img class="loading" fetchpriority="high" loading="lazy" src="captures/' +
             escape_html(urllib.parse.quote(path)) +
             '" width="4" height="3" alt="' + escape_html(label) + '"></a>'
-            '<figcaption>' + escape_html(label) + (" · " + taken if taken else "") + '</figcaption></figure>')
+            '<figcaption>' + escape_html(label) + (" · " + escape_html(taken) if taken else "") +
+            '</figcaption></figure>')
 
 
 def block_html(key, label, content, folded, count=None):
@@ -289,22 +289,22 @@ def read_station(curs, now):
     return sensors, cameras, last_values, directions, groups
 
 
-def blocks_html(sensors, cameras, last_values, directions, groups, end, now):
+def blocks_html(sensors, cameras, last_values, directions, groups, end, now, texts):
     """The groups of tiles, by the highest priority of their sensors, and the photos after the first one."""
     grouped = {}
     for sensor in sensors:  # by priority
         grouped.setdefault(groups.get(sensor["name"]) or UNGROUPED, []).append(sensor)
     blocks = []
     for key, members in sorted(grouped.items(), key=lambda item: -max(s["priority"] for s in item[1])):
-        label = UNGROUPED_LABEL if key == UNGROUPED else GROUP_LABELS.get(key, key)
-        tiles = "".join(tile_html(s, last_values.get(s["name"]), directions, end, now) for s in members)
+        label = texts("groups.sensors") if key == UNGROUPED else texts("groups." + key) if key in GROUP_KEYS else key
+        tiles = "".join(tile_html(s, last_values.get(s["name"]), directions, end, now, texts) for s in members)
         # A key of the database starting as the page's own ones ("_photos", a visitor's "u:..."): kept apart
         block_key = "db" + key if key != UNGROUPED and key.startswith(("_", "u:")) else key
         blocks.append(block_html(block_key, label, '<div class="tiles">' + tiles + '</div>',
                                  max(s["priority"] for s in members) < MINOR, len(members)))
     if cameras:
-        photos = block_html(PHOTOS, "Photos", '<div class="photos">' +
-                            "".join(photo_html(camera, now) for camera in cameras) + '</div>', False)
+        photos = block_html(PHOTOS, texts("groups.photos"), '<div class="photos">' +
+                            "".join(photo_html(camera, now, texts) for camera in cameras) + '</div>', False)
         blocks.insert(min(1, len(blocks)), photos)
     return "".join(blocks)
 
@@ -312,6 +312,7 @@ def blocks_html(sensors, cameras, last_values, directions, groups, end, now):
 def main():
     now = db_module.epoch_now()
     log.info("Start generating index.html")
+    texts = i18n.for_request(db_module.get_config)
     body, latest, error = "", None, None
     try:
         conn = db_module.get_conn()
@@ -320,23 +321,28 @@ def main():
         finally:
             conn.close()
         latest = max((epoch for epoch, _ in last_values.values()), default=None)
-        body = blocks_html(sensors, cameras, last_values, directions, groups, latest or now, now)
+        body = blocks_html(sensors, cameras, last_values, directions, groups, latest or now, now, texts)
     except Exception as err:
         error = err
         print("Exception: {0}".format(err), file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
 
     if latest is not None:
-        updated = ('<div class="updated' + (" stale" if now - latest > STALE_SECONDS else "") + '">Dernier relevé : '
-                   + time.strftime("%-d/%m à %H:%M", time.localtime(latest)) + '</div>')
+        updated = ('<div class="updated' + (" stale" if now - latest > STALE_SECONDS else "") + '">' +
+                   escape_html(texts("home.last_reading", date=texts.local("date", latest),
+                                     time=texts.local("time", latest))) + '</div>')
     else:
-        updated = '<div class="updated stale">Aucun relevé récent</div>'
+        updated = '<div class="updated stale">' + escape_html(texts("home.no_recent_reading")) + '</div>'
     # Thumbnails in one request (thumbnails.json), or one graph.svg each until its link is in the web root
     thumbnails = "json" if os.path.exists("thumbnails.json") else "svg"
+    # For html/home.js: the texts of the customisation, the languages the visitor may choose
+    page_texts = {"customise": texts.get("customise"), "language": texts.code, "site_language": texts.site_code,
+                  "languages": i18n.languages(), "cookie": i18n.COOKIE}
+    title = escape_html(texts.title)
     print("Content-type: text/html; charset=utf-8\n")
-    print('<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n'
+    print('<!DOCTYPE html>\n<html lang="' + escape_html(texts.code) + '">\n<head>\n<meta charset="utf-8">\n'
           '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-          '<title>' + escape_html(TITLE) + '</title>\n'
+          '<title>' + title + '</title>\n'
           '<link rel="icon" type="image/svg+xml" href="html/favicon.svg">\n'
           '<style>\n' + page_file("html/home.css") + '</style>\n'
           '<script>\n' + BOOT_SCRIPT + '\n</script>\n'
@@ -344,14 +350,16 @@ def main():
           '<noscript><style>.block.collapsed .content{display:block}</style></noscript>\n</head>\n'
           '<body data-thumbnails="' + thumbnails + '" data-end="' + str(latest or now) + '">\n'
           '<div class="page">\n'
-          '<header class="top"><h1>' + escape_html(TITLE) + '</h1>' + updated +
-          '<div class="actions"><a class="button" id="refresh" href="index.html">↻ Rafraîchir</a>'
-          '<button type="button" id="customise" hidden>Personnaliser</button></div></header>\n'
+          '<header class="top"><h1>' + title + '</h1>' + updated +
+          '<div class="actions"><a class="button" id="refresh" href="index.html">↻ ' +
+          escape_html(texts("home.refresh")) + '</a>'
+          '<button type="button" id="customise" hidden>' + escape_html(texts("home.customise")) +
+          '</button></div></header>\n'
           '<div class="edit-bar" id="edit-bar"></div>\n' +
           # The error itself only in the log: it may name the database account and host
-          ('<div class="error">Erreur de lecture de la base de données : valeurs indisponibles.</div>\n'
-           if error else "") +
+          ('<div class="error">' + escape_html(texts("home.database_error")) + '</div>\n' if error else "") +
           '<main id="blocks">' + body + '</main>\n</div>\n'
+          '<script>\nwindow.susanooTexts = ' + i18n.script_json(page_texts) + ';\n</script>\n'
           '<script>\n' + page_file("html/home.js") + '\n</script>\n</body>\n</html>')
     log.info("Terminated generating index.html")
 

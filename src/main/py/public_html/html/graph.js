@@ -1,7 +1,8 @@
 "use strict";
 // Graph page (graph.html): loads the measures of one sensor from ../measures.json and draws them in SVG.
 // URL: graph.html?sensor=temp_ext[&span=<seconds>][&end=<epoch>] (no 'end': up to now).
-// Times are shown in the browser's time zone.
+// Times are shown in the browser's time zone. Texts, dates and compass points in the visitor's or the site's language:
+// measures.json sends them with the measures (see i18n.py, whose date patterns are written here in the same way).
 
 const DEFAULT_SPAN = 86400;
 const MIN_SPAN = 3600;
@@ -14,14 +15,11 @@ const REFRESH_MAX_SPAN = 7 * 86400;
 const STALE_SECONDS = 3600;  // last measure older than this: flagged
 const MARGIN = {left: 52, right: 14, top: 12, bottom: 30};
 const COLOURS = {line: "#1f5fa8", grid: "#e3e7ee", gridMajor: "#b8c0cc", zero: "#8f99ab", text: "#5b6475"};
-const DAYS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
-const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 const TICK_STEPS = [["h", 1], ["h", 2], ["h", 3], ["h", 6], ["h", 12], ["d", 1], ["d", 2], ["d", 7], ["d", 14],
     ["m", 1], ["m", 2], ["m", 3], ["m", 6], ["y", 1], ["y", 2], ["y", 5]];
 const UNIT_SECONDS = {h: 3600, d: 86400, m: 30.44 * 86400, y: 365.25 * 86400};
-// Sensors of directions in degrees (sensors.graph_kind 'direction', as chart.py): compass points every 22.5°
-const COMPASS_POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO",
-    "NNO"];
+// Texts needed before measures.json could send those of the page's language (or if it cannot be read)
+const FALLBACK_TEXTS = {title: "Graph", loading: "Loading…", load_failed: "Could not load the measures ({error})"};
 
 const state = {
     sensor: null,
@@ -34,6 +32,7 @@ const state = {
     failed: false,  // the last load failed: no automatic reload (a timed-out period would be retried forever)
     geometry: null,  // scales of the last drawing, for the cursor
     drag: null,  // start (x) of a mouse selection, for zooming
+    page: null,  // language, site's title and texts, from measures.json
 };
 
 const $ = (id) => document.getElementById(id);
@@ -50,15 +49,63 @@ function nowEpoch() {
     return Math.floor(Date.now() / 1000);
 }
 
+// ---- Texts ----
+
+// The text {fields} replaced; an unknown one is left as written (as i18n.fill())
+function fill(text, fields) {
+    return String(text).replace(/\{(\w+)\}/g, (all, name) => (fields && name in fields ? String(fields[name]) : all));
+}
+
+// A text of the graph page ("spans.86400": dotted path), its fields filled
+function text(path, fields) {
+    let value = state.page ? state.page.texts.graph : null;
+    for (const part of path.split(".")) {
+        value = value && typeof value === "object" ? value[part] : undefined;
+    }
+    return fill(typeof value === "string" ? value : FALLBACK_TEXTS[path] || path, fields);
+}
+
+// The page's texts: their elements written in its language, then shown
+function applyPage(page) {
+    if (!page || !page.texts || (state.page && state.page.language === page.language)) {
+        return;
+    }
+    state.page = page;
+    document.documentElement.lang = page.language;
+    for (const element of document.querySelectorAll("[data-text]")) {
+        element.textContent = text(element.dataset.text);
+    }
+    for (const element of document.querySelectorAll("[data-title]")) {
+        element.title = text(element.dataset.title);
+    }
+    for (const element of document.querySelectorAll("[data-label]")) {
+        element.setAttribute("aria-label", text(element.dataset.label));
+    }
+    document.documentElement.classList.remove("untranslated");
+}
+
 // ---- Formatting ----
 
+// A local time written with a pattern of the page's language (format.<pattern>, as i18n.Texts.local())
+function local(pattern, date) {
+    const format = state.page ? state.page.texts.format : null;
+    if (!format) {
+        return "";
+    }
+    // "month": its short name alone, as a scale's label
+    return pattern === "month" ? format.months[date.getMonth()] : fill(format[pattern], {
+        d: date.getDate(), dd: pad(date.getDate()), m: date.getMonth() + 1, mm: pad(date.getMonth() + 1),
+        mon: format.months[date.getMonth()], yyyy: date.getFullYear(), wd: format.days[date.getDay()],
+        H: date.getHours(), HH: pad(date.getHours()), MM: pad(date.getMinutes()), SS: pad(date.getSeconds()),
+    });
+}
+
 function formatDate(date) {
-    const text = DAYS[date.getDay()] + " " + date.getDate() + "/" + pad(date.getMonth() + 1);
-    return date.getFullYear() === new Date().getFullYear() ? text : text + "/" + date.getFullYear();
+    return local(date.getFullYear() === new Date().getFullYear() ? "weekday_date" : "weekday_date_year", date);
 }
 
 function formatTime(date) {
-    return date.getHours() + ":" + pad(date.getMinutes());
+    return local("time", date);
 }
 
 function formatDateTime(epoch) {
@@ -71,10 +118,11 @@ function isDirection(sensor) {
 }
 
 function compassPoint(degrees) {
-    return COMPASS_POINTS[((Math.floor(degrees / 22.5 + 0.5) % 16) + 16) % 16];
+    const points = state.page ? state.page.texts.format.compass : null;
+    return points ? points[((Math.floor(degrees / 22.5 + 0.5) % 16) + 16) % 16] : "";
 }
 
-// "NNO (337°)", as chart.format_direction()
+// "NNW (337°)" in English, as i18n.Texts.direction()
 function formatDirection(degrees) {
     return compassPoint(degrees) + " (" + ((Math.round(degrees) % 360) + 360) % 360 + "°)";
 }
@@ -84,19 +132,19 @@ function formatValue(value, sensor) {
         return formatDirection(value);
     }
     // decimals may be negative in the database (rounded to tens...): toFixed() only takes 0 to 100
-    const text = value.toFixed(Math.min(Math.max(sensor.decimals, 0), 20));
-    return (/^-0(\.0+)?$/.test(text) ? text.substring(1) : text) + (sensor.unit ? " " + sensor.unit : "");
+    const written = value.toFixed(Math.min(Math.max(sensor.decimals, 0), 20));
+    return (/^-0(\.0+)?$/.test(written) ? written.substring(1) : written) + (sensor.unit ? " " + sensor.unit : "");
 }
 
 // Decimals that write every multiple of `step` exactly: 5 -> 0, 2.5 -> 1, 0.25 -> 2 (as chart.py)
 function stepDecimals(step) {
-    const text = step.toFixed(10).replace(/0+$/, "");
-    return text.length - text.indexOf(".") - 1;
+    const written = step.toFixed(10).replace(/0+$/, "");
+    return written.length - written.indexOf(".") - 1;
 }
 
 function formatTick(value, step) {
-    const text = value.toFixed(stepDecimals(step));
-    return /^-0(\.0+)?$/.test(text) ? text.substring(1) : text;
+    const written = value.toFixed(stepDecimals(step));
+    return /^-0(\.0+)?$/.test(written) ? written.substring(1) : written;
 }
 
 // Period covered by one bucket, as shown in the cursor's label
@@ -190,15 +238,16 @@ function tickAligned(date, unit, n) {
 
 function tickLabel(date, unit, n, span) {
     if (unit === "h") {
-        return date.getHours() === 0 ? {label: formatDate(date), major: true} : {label: date.getHours() + "h", major: false};
+        return date.getHours() === 0 ? {label: formatDate(date), major: true} :
+            {label: local("hour", date), major: false};
     }
     if (unit === "d") {
-        const label = n === 1 && span <= 10 * 86400 ? formatDate(date) : date.getDate() + "/" + pad(date.getMonth() + 1);
+        const label = n === 1 && span <= 10 * 86400 ? formatDate(date) : local("date", date);
         return {label, major: date.getDate() === 1};
     }
     if (unit === "m") {
-        return date.getMonth() === 0 ? {label: MONTHS[0] + " " + date.getFullYear(), major: true} :
-            {label: MONTHS[date.getMonth()], major: false};
+        return date.getMonth() === 0 ? {label: local("month_year", date), major: true} :
+            {label: local("month", date), major: false};
     }
     return {label: String(date.getFullYear()), major: true};
 }
@@ -290,7 +339,7 @@ function render() {
     const buckets = data.buckets;
     if (!buckets.length) {
         svg.innerHTML = '<text x="' + width / 2 + '" y="' + height / 2 + '" text-anchor="middle" fill="' +
-            COLOURS.text + '">Pas de mesure sur cette période</text>';
+            COLOURS.text + '">' + escapeHtml(text("no_data")) + '</text>';
         state.geometry = null;
         return;
     }
@@ -334,7 +383,7 @@ function render() {
             '" stroke="' + (value === 0 && !direction ? COLOURS.zero : COLOURS.grid) + '"/>');
         parts.push('<text x="' + (plot.x - 6) + '" y="' + y + '" text-anchor="end" dominant-baseline="middle"' +
             ' font-size="12" fill="' + COLOURS.text + '">' +
-            (direction ? compassPoint(value) : formatTick(value, scale.step)) + '</text>');
+            escapeHtml(direction ? compassPoint(value) : formatTick(value, scale.step)) + '</text>');
     }
     for (const tick of timeTicks(start, end, Math.max(3, Math.floor(plot.w / 70)))) {
         const x = xOf(tick.epoch).toFixed(1);
@@ -379,15 +428,15 @@ function render() {
 function renderSummary(data) {
     const sensor = data.sensor;
     $("title").textContent = sensor.label + (sensor.unit ? " (" + sensor.unit + ")" : "");
-    document.title = sensor.label + " – Centrale météo St Benoît";
+    document.title = sensor.label + (state.page ? " – " + state.page.title : "");
     const last = $("last");
     if (data.last) {
+        const stale = data.now - data.last[0] > STALE_SECONDS;
         last.innerHTML = '<span class="value">' + escapeHtml(formatValue(data.last[1], sensor)) + '</span> ' +
-            '<span class="when">' + escapeHtml(formatDateTime(data.last[0])) + '</span>';
-        last.classList.toggle("stale", data.now - data.last[0] > STALE_SECONDS);
+            '<span class="when">' + escapeHtml(formatDateTime(data.last[0])) + '</span>' +
+            (stale ? ' <span class="stale">(' + escapeHtml(text("no_recent_value")) + ')</span>' : "");
     } else {
-        last.textContent = "Aucune mesure";
-        last.classList.remove("stale");
+        last.textContent = text("no_measure");
     }
     const buckets = data.buckets;
     if (!buckets.length) {
@@ -414,11 +463,13 @@ function renderSummary(data) {
     }
     // The bucket holding the extreme value, not a time: the value may have been measured anywhere in it
     $("stats").innerHTML = [
-        "Min <b>" + escapeHtml(formatValue(min[2], sensor)) + "</b> " + escapeHtml(formatBucket(min, data.step)),
-        "Max <b>" + escapeHtml(formatValue(max[3], sensor)) + "</b> " + escapeHtml(formatBucket(max, data.step)),
-        "Moyenne <b>" + escapeHtml(formatValue(sum / count, sensor)) + "</b>",
-        count + " mesures" + (data.sample ? " (une toutes les " + Math.round(data.sample / 60) + " min)" : ""),
-    ].map((text) => "<span>" + text + "</span>").join("");
+        escapeHtml(text("min")) + " <b>" + escapeHtml(formatValue(min[2], sensor)) + "</b> " +
+            escapeHtml(formatBucket(min, data.step)),
+        escapeHtml(text("max")) + " <b>" + escapeHtml(formatValue(max[3], sensor)) + "</b> " +
+            escapeHtml(formatBucket(max, data.step)),
+        escapeHtml(text("average")) + " <b>" + escapeHtml(formatValue(sum / count, sensor)) + "</b>",
+        escapeHtml(measuresCount(count, data.sample)),
+    ].map((html) => "<span>" + html + "</span>").join("");
 }
 
 // Directions: their mean over the period (the mean of the buckets' mean vectors, weighted by their number of
@@ -435,10 +486,16 @@ function renderDirectionSummary(data) {
     }
     const steadiness = Math.hypot(north, east) / count;
     $("stats").innerHTML = [
-        "Direction moyenne <b>" + escapeHtml(formatDirection(Math.atan2(east, north) * 180 / Math.PI)) + "</b>",
-        "Constance <b>" + Math.round(100 * steadiness) + " %</b>",
-        count + " mesures" + (data.sample ? " (une toutes les " + Math.round(data.sample / 60) + " min)" : ""),
-    ].map((text) => "<span>" + text + "</span>").join("");
+        escapeHtml(text("mean_direction")) + " <b>" +
+            escapeHtml(formatDirection(Math.atan2(east, north) * 180 / Math.PI)) + "</b>",
+        escapeHtml(text("steadiness")) + " <b>" + Math.round(100 * steadiness) + " %</b>",
+        escapeHtml(measuresCount(count, data.sample)),
+    ].map((html) => "<span>" + html + "</span>").join("");
+}
+
+// "1440 measures", "(one every 10 min)" added when the buckets sample the measures
+function measuresCount(count, sample) {
+    return text("measures", {count}) + (sample ? " " + text("sampled", {minutes: Math.round(sample / 60)}) : "");
 }
 
 // ---- Cursor and zoom ----
@@ -501,11 +558,11 @@ function showCursor(x) {
         '<div class="value">' + escapeHtml(formatValue(bucket[1], sensor)) + "</div>";
     if (isDirection(sensor)) {
         if (bucket[4] > 1) {
-            html += "<div>constance " + Math.round(100 * bucket[5]) + " %</div>";
+            html += "<div>" + escapeHtml(text("tooltip_steadiness", {percent: Math.round(100 * bucket[5])})) + "</div>";
         }
     } else if (bucket[4] > 1 && bucket[3] - bucket[2] > 0) {
-        html += "<div>min " + escapeHtml(formatValue(bucket[2], sensor)) + " · max " +
-            escapeHtml(formatValue(bucket[3], sensor)) + "</div>";
+        html += "<div>" + escapeHtml(text("tooltip_range", {min: formatValue(bucket[2], sensor),
+            max: formatValue(bucket[3], sensor)})) + "</div>";
     }
     const tooltip = $("tooltip");
     tooltip.innerHTML = html;
@@ -611,7 +668,7 @@ function clearChart() {
     state.geometry = null;
     state.failed = true;
     $("svg").innerHTML = "";
-    $("title").textContent = "Graphique";  // as in graph.html
+    $("title").textContent = text("title");  // as in graph.html
     $("last").textContent = "";
     $("stats").textContent = "";
 }
@@ -647,7 +704,9 @@ function updateControls() {
     $("next").disabled = state.end === null;
     $("now").disabled = state.end === null;
     const end = state.end === null ? nowEpoch() : state.end;
-    $("range").textContent = formatDateTime(end - state.span) + " → " + (state.end === null ? "maintenant" : formatDateTime(end));
+    // Written once the page's texts are known
+    $("range").textContent = state.page ? formatDateTime(end - state.span) + " → " +
+        (state.end === null ? text("until_now") : formatDateTime(end)) : "";
 }
 
 async function load() {
@@ -667,7 +726,7 @@ async function load() {
     writeUrl();
     updateControls();
     hideCursor();
-    setStatus("Chargement…");
+    setStatus(text("loading"));
     try {
         // Relative, as the link to the index page: the site may be served below a path prefix
         const response = await fetch("../measures.json?" + params.toString(), {signal: controller.signal});
@@ -675,6 +734,7 @@ async function load() {
             throw new Error("HTTP " + response.status);
         }
         const data = await response.json();
+        applyPage(data.page);
         if (data.sensors) {
             fillSensors(data.sensors, data.sensor ? data.sensor.name : state.sensor);
         }
@@ -693,7 +753,8 @@ async function load() {
     } catch (error) {
         if (error.name !== "AbortError") {
             clearChart();
-            setStatus("Échec du chargement des mesures (" + error.message + ")");
+            document.documentElement.classList.remove("untranslated");  // the texts written in graph.html
+            setStatus(text("load_failed", {error: error.message}));
         }
     } finally {
         if (state.request === controller) {

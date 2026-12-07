@@ -1,11 +1,13 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en" class="untranslated">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Graphique – Centrale météo St Benoît</title>
+    <title>Graph</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <!-- Static page, shown at once; graph.js then loads the measures from /measures.json and draws them -->
+    <!-- Static page, shown at once; graph.js then loads the measures from /measures.json and draws them. Texts in
+         the visitor's or the site's language, sent by measures.json: those of [data-text] / [data-title] /
+         [data-label] elements replaced, hidden until then (written here in English, shown if it cannot be read) -->
     <style>
         :root {
             --line: #1f5fa8;
@@ -84,9 +86,11 @@
         .last .when, .stats, .range, .hint {
             color: var(--muted);
         }
-        .last.stale .when::after {
-            content: " (pas de mesure récente)";
+        .last .stale {
             color: #b04000;
+        }
+        .untranslated [data-text] {
+            visibility: hidden;
         }
         .controls {
             margin: 10px 0;
@@ -170,37 +174,39 @@
 <body>
 <div class="page">
     <header>
-        <a class="home" href="../index.html">← accueil</a>
-        <label>Capteur : <select id="sensor" aria-label="Capteur"></select></label>
+        <a class="home" href="../index.html">← <span data-text="home">home</span></a>
+        <label><span data-text="sensor">Sensor:</span> <select id="sensor"></select></label>
     </header>
     <div class="card">
         <div class="summary">
-            <h1 id="title">Graphique</h1>
+            <h1 id="title" data-text="title">Graph</h1>
             <div id="last" class="last"></div>
         </div>
         <div class="controls">
-            <div class="group" role="group" aria-label="Durée affichée">
-                <button type="button" data-span="86400">24 h</button>
-                <button type="button" data-span="259200">3 j</button>
-                <button type="button" data-span="604800">7 j</button>
-                <button type="button" data-span="2592000">30 j</button>
-                <button type="button" data-span="31536000">1 an</button>
+            <div class="group" role="group" aria-label="Period shown" data-label="spans_label">
+                <button type="button" data-span="86400" data-text="spans.86400">24 h</button>
+                <button type="button" data-span="259200" data-text="spans.259200">3 d</button>
+                <button type="button" data-span="604800" data-text="spans.604800">7 d</button>
+                <button type="button" data-span="2592000" data-text="spans.2592000">30 d</button>
+                <button type="button" data-span="31536000" data-text="spans.31536000">1 year</button>
             </div>
             <div class="group">
-                <button type="button" id="previous" title="Période précédente (←)">◀</button>
+                <button type="button" id="previous" title="Previous period (←)" data-title="previous">◀</button>
                 <span id="range" class="range"></span>
-                <button type="button" id="next" title="Période suivante (→)">▶</button>
-                <button type="button" id="now" title="Jusqu'à maintenant (Fin)">Maintenant</button>
+                <button type="button" id="next" title="Next period (→)" data-title="next">▶</button>
+                <button type="button" id="now" title="Up to now (End)" data-title="now_title"
+                        data-text="now">Now</button>
             </div>
         </div>
         <div id="chart" class="chart loading">
-            <svg id="svg" xmlns="http://www.w3.org/2000/svg" aria-label="Graphique des mesures"></svg>
-            <div id="status" class="status">Chargement…</div>
+            <svg id="svg" xmlns="http://www.w3.org/2000/svg" aria-label="Graph of the measures"
+                 data-label="chart_label"></svg>
+            <div id="status" class="status">…</div>
             <div id="tooltip" class="tooltip" hidden></div>
         </div>
         <div id="stats" class="stats"></div>
-        <div class="hint">Survol ou toucher : valeur à un instant. Glisser à la souris : zoom sur une période.
-            Flèches ← → : période précédente / suivante.</div>
+        <div class="hint" data-text="hint">Hover or touch: value at a time. Drag with the mouse: zoom on a period.
+            Arrows ← →: previous / next period.</div>
     </div>
 </div>
 </body>

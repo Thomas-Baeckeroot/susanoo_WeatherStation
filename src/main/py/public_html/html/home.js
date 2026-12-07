@@ -3,36 +3,14 @@
 // applied as CSS rules by window.susanooHome (BOOT_SCRIPT of index.html.py, run before the first paint).
 // Thumbnails: after the pictures, in one request (thumbnails.json) for the tiles shown, more when a block is
 // opened; one graph.svg each if the web root has no thumbnails.json yet.
+// The language chosen by the visitor is kept in a cookie instead: the server writes the pages in it.
 (function () {
     "use strict";
-    const TEXTS = {
-        customise: "Personnaliser",
-        done: "Terminé",
-        reset: "Réinitialiser",
-        hint: "Déplacez les groupes, les capteurs et les photos, changez-les de groupe (leur menu) ou créez vos " +
-            "groupes, masquez ceux qui ne vous intéressent pas ; un clic sur le nom d'un groupe le replie. Ces choix " +
-            "restent dans ce navigateur.",
-        newGroup: "Nouveau groupe (ex. Favoris)",
-        create: "Créer le groupe",
-        groupName: "Nom du groupe",
-        deleteGroup: "Supprimer le groupe (ses capteurs retournent dans leur groupe)",
-        emptyGroup: "Groupe vide : choisissez-le dans le menu d'un capteur ou d'une photo pour l'y mettre.",
-        group: "Groupe",
-        up: "Monter le groupe",
-        down: "Descendre le groupe",
-        before: "Déplacer avant",
-        after: "Déplacer après",
-        hide: "Masquer",
-        show: "Afficher",
-        photoSize: "Taille de toutes les photos",
-        photoSizes: {small: "Toutes : petites", medium: "Toutes : moyennes", large: "Toutes : grandes",
-            full: "Toutes : pleine largeur"},
-        ownSize: "Taille de cette photo",
-        ownSizes: {small: "Petite", medium: "Moyenne", large: "Grande", full: "Pleine largeur"},
-        refreshing: "Rafraîchissement…",
-    };
+    // Texts in the page's language and the languages offered (written into the page by index.html.py, i18n.py)
+    const PAGE = window.susanooTexts || {};
+    const TEXTS = PAGE.customise;
     const home = window.susanooHome;
-    if (!home) {
+    if (!home || !TEXTS) {
         return;
     }
     const root = document.documentElement;
@@ -431,23 +409,23 @@
         const custom = block.classList.contains("custom");
         const items = [];
         if (custom) {
-            const name = textInput("group-name", TEXTS.groupName, block.querySelector("h2 .toggle").textContent);
+            const name = textInput("group-name", TEXTS.group_name, block.querySelector("h2 .toggle").textContent);
             name.addEventListener("change", () => renameGroup(block, name.value));
             items.push(name);
         }
         items.push(button("▲", TEXTS.up, "block-up"), button("▼", TEXTS.down, "block-down"));
         if (custom) {
-            items.push(button("✕", TEXTS.deleteGroup, "block-delete"));
+            items.push(button("✕", TEXTS.delete_group, "block-delete"));
         }
         if (block.querySelector(".photos")) {
-            items.push(sizeSelect("photo-size", TEXTS.photoSize, TEXTS.photoSizes));
+            items.push(sizeSelect("photo-size", TEXTS.photo_size, TEXTS.photo_sizes));
         }
         block.querySelector("h2").appendChild(toolbox("span", items));
         const list = container(block);
         if (list) {
             const hint = document.createElement("p");
             hint.className = "empty-hint";
-            hint.textContent = TEXTS.emptyGroup;
+            hint.textContent = TEXTS.empty_group;
             list.parentNode.insertBefore(hint, list);
         }
     }
@@ -502,12 +480,12 @@
 
     // The size of all the photos (prefs.photoSize, medium by default), then of each one (prefs.photoSizes)
     function allPhotosSize() {
-        return TEXTS.ownSizes[prefs.photoSize] ? prefs.photoSize : "medium";
+        return TEXTS.own_sizes[prefs.photoSize] ? prefs.photoSize : "medium";
     }
 
     function photoSize(photo) {
         const own = (prefs.photoSizes || {})[photo.dataset.sensor];
-        return TEXTS.ownSizes[own] ? own : allPhotosSize();
+        return TEXTS.own_sizes[own] ? own : allPhotosSize();
     }
 
     function syncPhotoSizes() {
@@ -526,8 +504,8 @@
     function buildTools() {
         const hint = document.createElement("span");
         hint.textContent = TEXTS.hint;
-        const name = textInput("new-group", TEXTS.newGroup);
-        name.placeholder = TEXTS.newGroup;
+        const name = textInput("new-group", TEXTS.new_group);
+        name.placeholder = TEXTS.new_group;
         name.addEventListener("keydown", (event) => {
             if (event.key === "Enter") {
                 addGroup(name.value);
@@ -537,17 +515,52 @@
         const create = document.createElement("span");
         create.className = "create";
         create.append(name, button(TEXTS.create, TEXTS.create, "create"));
-        editBar.append(hint, create, button(TEXTS.reset, TEXTS.reset, "reset"), button(TEXTS.done, TEXTS.done, "done"));
+        editBar.append(hint, create, languageSelect(), button(TEXTS.reset, TEXTS.reset, "reset"),
+            button(TEXTS.done, TEXTS.done, "done"));
         blocks().forEach(addBlockTools);
         tiles().forEach(addTileTools);
         blocksElement.querySelectorAll(".photo[data-sensor]").forEach((photo) => {
             photo.appendChild(toolbox("div", [button("◀", TEXTS.before, "tile-up"),
                 button("▶", TEXTS.after, "tile-down"), button("✕", TEXTS.hide, "tile-hide"), groupSelect(),
-                sizeSelect("photo-own-size", TEXTS.ownSize, TEXTS.ownSizes)]));
+                sizeSelect("photo-own-size", TEXTS.own_size, TEXTS.own_sizes)]));
             syncTile(photo);
         });
         syncPhotoSizes();
         refreshSelects();
+    }
+
+    // ---- Language of the pages: the visitor's, kept in a cookie read by the server (i18n.py) ----
+
+    function languageSelect() {
+        const select = document.createElement("select");
+        select.className = "language";
+        select.title = TEXTS.language;
+        select.setAttribute("aria-label", TEXTS.language);
+        (PAGE.languages || []).forEach((code) => {
+            const name = languageName(code);
+            select.add(new Option(code === PAGE.site_language ? TEXTS.site_language.replace("{name}", name) : name,
+                code));
+        });
+        select.value = PAGE.language;
+        return select;
+    }
+
+    // A language named in itself by the browser: "Deutsch", "日本語"... (its code without Intl.DisplayNames)
+    function languageName(code) {
+        try {
+            const name = new Intl.DisplayNames([code], {type: "language"}).of(code);
+            return name.charAt(0).toLocaleUpperCase(code) + name.slice(1);
+        } catch (error) {
+            return code;
+        }
+    }
+
+    function chooseLanguage(code) {
+        // For the pages of this site (the folder of this one); none for the site's language: it may change
+        const path = location.pathname.replace(/[^/]*$/, "");
+        const value = code === PAGE.site_language ? "; max-age=0" : encodeURIComponent(code) + "; max-age=31536000";
+        document.cookie = PAGE.cookie + "=" + value + "; path=" + path + "; SameSite=Lax";
+        location.reload();
     }
 
     function setEditing(editing) {
@@ -591,6 +604,11 @@
             }
             prefs.photoSizes = sizes;
             save();
+        }
+    });
+    editBar.addEventListener("change", (event) => {
+        if (event.target.classList.contains("language")) {
+            chooseLanguage(event.target.value);
         }
     });
     editBar.addEventListener("click", (event) => {

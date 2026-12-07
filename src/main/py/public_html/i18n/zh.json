@@ -1,0 +1,123 @@
+{
+  "site": {
+    "title": "气象站"
+  },
+  "format": {
+    "time": "{HH}:{MM}",
+    "time_seconds": "{HH}:{MM}:{SS}",
+    "date": "{m}月{d}日",
+    "date_year": "{yyyy}年{m}月{d}日",
+    "weekday_date": "{m}月{d}日 {wd}",
+    "weekday_date_year": "{yyyy}年{m}月{d}日 {wd}",
+    "hour": "{H}时",
+    "month_year": "{yyyy}年{mon}",
+    "days": ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+    "months": ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+    "compass": ["北", "北东北", "东北", "东东北", "东", "东东南", "东南", "南东南", "南", "南西南", "西南", "西西南", "西", "西西北", "西北", "北西北"]
+  },
+  "groups": {
+    "outdoor": "室外",
+    "sun": "日照",
+    "wind": "风",
+    "rain": "降水",
+    "technical": "技术",
+    "sensors": "传感器",
+    "photos": "照片"
+  },
+  "home": {
+    "last_reading": "最新读数：{date} {time}",
+    "no_recent_reading": "无最新读数",
+    "measured_at": "测量时间：{date} {time}",
+    "date_time": "{date} {time}",
+    "no_recent_value": "无最新测量值",
+    "no_photo_yet": "暂无照片",
+    "refresh": "刷新",
+    "customise": "自定义",
+    "database_error": "读取数据库出错：数值不可用。"
+  },
+  "customise": {
+    "customise": "自定义",
+    "done": "完成",
+    "reset": "重置",
+    "hint": "移动分组、传感器和照片，更改它们的分组（通过各自的菜单）或创建自己的分组，隐藏不需要的项目；点击分组名称可将其折叠。这些设置保存在此浏览器中。",
+    "new_group": "新分组（如：收藏）",
+    "create": "创建分组",
+    "group_name": "分组名称",
+    "delete_group": "删除分组（其中的传感器回到原分组）",
+    "empty_group": "空分组：在传感器或照片的菜单中选择此分组，即可将其放入。",
+    "group": "分组",
+    "up": "上移分组",
+    "down": "下移分组",
+    "before": "前移",
+    "after": "后移",
+    "hide": "隐藏",
+    "show": "显示",
+    "photo_size": "所有照片的大小",
+    "photo_sizes": {
+      "small": "全部：小",
+      "medium": "全部：中",
+      "large": "全部：大",
+      "full": "全部：全宽"
+    },
+    "own_size": "此照片的大小",
+    "own_sizes": {
+      "small": "小",
+      "medium": "中",
+      "large": "大",
+      "full": "全宽"
+    },
+    "language": "语言",
+    "site_language": "{name}（站点）",
+    "refreshing": "正在刷新…"
+  },
+  "graph": {
+    "title": "图表",
+    "home": "首页",
+    "sensor": "传感器：",
+    "spans_label": "显示时段",
+    "spans": {
+      "86400": "24小时",
+      "259200": "3天",
+      "604800": "7天",
+      "2592000": "30天",
+      "31536000": "1年"
+    },
+    "previous": "上一时段 (←)",
+    "next": "下一时段 (→)",
+    "now": "现在",
+    "now_title": "截至现在 (End)",
+    "until_now": "现在",
+    "chart_label": "测量值图表",
+    "loading": "加载中…",
+    "hint": "悬停或触摸：查看某一时刻的数值。用鼠标拖动：放大某一时段。方向键 ← →：上一个 / 下一个时段。",
+    "no_data": "此时段内无测量值",
+    "no_measure": "无测量值",
+    "no_recent_value": "无最新测量值",
+    "min": "最小",
+    "max": "最大",
+    "average": "平均",
+    "measures": "{count} 个测量值",
+    "sampled": "（每 {minutes} 分钟取一个）",
+    "mean_direction": "平均方向",
+    "steadiness": "稳定度",
+    "tooltip_steadiness": "稳定度 {percent} %",
+    "tooltip_range": "最小 {min} · 最大 {max}",
+    "load_failed": "测量值加载失败（{error}）"
+  },
+  "capture": {
+    "title": "照片",
+    "home": "首页",
+    "play": "循环播放白天的照片（空格键）",
+    "pause": "暂停（空格键）",
+    "no_pictures": "该日期没有照片！",
+    "loading": "加载中…",
+    "picture": "摄像头照片"
+  },
+  "errors": {
+    "graph": "错误",
+    "unknown_sensor": "未知传感器：{name}",
+    "busy": "服务器正在读取其他较长时段：请稍后再试",
+    "too_long": "请求过长：请尝试更短的时段",
+    "server": "服务器错误（详情见服务器日志）"
+  }
+}
