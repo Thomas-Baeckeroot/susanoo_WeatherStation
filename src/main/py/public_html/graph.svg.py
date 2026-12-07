@@ -75,9 +75,11 @@ def main():
         failed = True
 
     # The URL holds the end of the period: data before it hardly changes (late remote sync aside). An error
-    # (e.g. the database restarting) is never cached: the next load of the page must try again
+    # (e.g. the database restarting) is never cached: the next load of the page must try again. Its texts are in the
+    # visitor's language (cookie): a cached SVG is only used with the same cookie
     print("Content-Type: image/svg+xml; charset=utf-8")
     print("Cache-Control: no-store" if failed else "Cache-Control: max-age=300")
+    print("Vary: Cookie")
     print()
     print(svg)
     log.info("%s width=%d: %d buckets of %d s in %.2f s", sensor, width, len(buckets), step,

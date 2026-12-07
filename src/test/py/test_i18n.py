@@ -44,8 +44,7 @@ class CataloguesTest(unittest.TestCase):
 
     def test_languages_offered(self):
         self.assertTrue(LANGUAGES <= set(i18n.languages()))
-        self.assertEqual("Français", i18n.languages()["fr"])
-        self.assertEqual("日本語", i18n.languages()["ja"])
+        self.assertEqual(sorted(i18n.languages()), i18n.languages())
 
     def test_each_catalogue_has_the_texts_of_the_english_one(self):
         english = texts_of(self.read("en"))
@@ -109,8 +108,12 @@ class LanguageOfRequestTest(unittest.TestCase):
         for cookie in ("lang=ko", "lang=../../etc/passwd", "lang=", "xlang=pt", "lang=pt/x"):
             with self.subTest(cookie):
                 self.assertEqual("fr", i18n.for_request(lambda: site, {"HTTP_COOKIE": cookie}).code)
-        # The site's language unknown too: English
-        self.assertEqual("en", i18n.for_request(lambda: self.config("[DEFAULT]\nLanguage = ../x\n"), {}).code)
+        # The site's language unknown too: English, also offered as the site's
+        for written in ("../x", "de-CH"):
+            with self.subTest(written), self.assertLogs("i18n", "WARNING"):
+                texts = i18n.for_request(lambda: self.config("[DEFAULT]\nLanguage = %s\n" % written), {})
+                self.assertEqual(("en", "en"), (texts.code, texts.site_code))
+        self.assertEqual("fr", i18n.for_request(lambda: self.config("[DEFAULT]\nLanguage = FR\n"), {}).code)
 
     def test_title_of_the_site(self):
         self.assertEqual("Weather station", i18n.for_request(configparser.ConfigParser, {}).title)
@@ -146,7 +149,7 @@ class AddedLanguageTest(unittest.TestCase):
             catalogue.write(content if isinstance(content, str) else json.dumps(content))
 
     def test_missing_or_wrong_texts_taken_from_english(self):
-        self.write("de", {"language": "Deutsch", "home": {"refresh": "Aktualisieren", "customise": ["wrong"]},
+        self.write("de", {"home": {"refresh": "Aktualisieren", "customise": ["wrong"]},
                           "format": {"days": ["So", "Mo"], "months": "wrong"}, "extra": "ignored"})
         german = i18n.Texts("de")
         self.assertEqual("de", german.code)
@@ -155,14 +158,13 @@ class AddedLanguageTest(unittest.TestCase):
         self.assertEqual("Sun", german.get("format.days")[0])  # 2 days instead of 7: English
         self.assertEqual("Jan", german.get("format.months")[0])
         self.assertIsNone(german.get("extra"))
-        self.assertEqual({"en": "English", "de": "Deutsch"}, i18n.languages())
+        self.assertEqual(["de", "en"], i18n.languages())
 
     def test_broken_catalogue_gives_english(self):
-        self.write("it", '{"language": "Italiano",')
+        self.write("it", '{"home": {')
+        self.assertEqual(["en", "it"], i18n.languages())  # offered: its file is not read for the list
         with self.assertLogs("i18n", "WARNING"):
             self.assertEqual("en", i18n.Texts("it").code)
-        with self.assertLogs("i18n", "WARNING"):
-            self.assertEqual({"en": "English"}, i18n.languages())
 
 
 if __name__ == "__main__":

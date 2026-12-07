@@ -3,7 +3,7 @@
 """
 Texts of the web pages in several languages: one catalogue per language, i18n/<code>.json next to this file (en.json,
 fr.json...). English is the reference: a text missing from a catalogue is taken from en.json. To add a language,
-copy en.json to <code>.json (an ISO 639 code: de.json, it.json...), translate its values and keep the {fields}: no
+copy en.json to <code>.json (an ISO 639 code: nl.json, ko.json...), translate its values and keep the {fields}: no
 code to change, it is offered on the home page at once.
 
 The language of a page: the visitor's choice (cookie "lang", set by the home page's customisation), else the site's
@@ -66,20 +66,18 @@ def merged(reference, translation):
     return result
 
 
+def has_catalogue(code):
+    return bool(CODE.match(code or "")) and os.path.isfile(os.path.join(FOLDER, code + ".json"))
+
+
 def languages():
-    """{code: name of the language in itself} of the catalogues found, for the visitor's choice."""
-    found = {}
+    """Codes of the catalogues found, for the visitor's choice (html/home.js names them, with the browser's names of
+    the languages). Not read: the home page lists them at each request."""
     try:
-        names = sorted(os.listdir(FOLDER))
+        names = os.listdir(FOLDER)
     except OSError:
-        names = []
-    for file_name in names:
-        code, extension = os.path.splitext(file_name)
-        if extension == ".json":
-            catalogue = read_catalogue(code)
-            if catalogue is not None:
-                found[code] = str(catalogue.get("language") or code)
-    return found
+        return []
+    return sorted(code for code, extension in map(os.path.splitext, names) if extension == ".json" and CODE.match(code))
 
 
 def cookie_language(cookie_header):
@@ -89,9 +87,13 @@ def cookie_language(cookie_header):
 
 
 def site_language(config):
-    """The site's language (web server's config), English by default."""
-    code = config.get("DEFAULT", "Language", raw=True, fallback=DEFAULT_LANGUAGE).strip()
-    return code if CODE.match(code) else DEFAULT_LANGUAGE
+    """The site's language (web server's config), English by default or without its catalogue."""
+    written = config.get("DEFAULT", "Language", raw=True, fallback=DEFAULT_LANGUAGE).strip()
+    code = written if CODE.match(written) else written.lower()  # "FR" as "fr"
+    if code != DEFAULT_LANGUAGE and not has_catalogue(code):
+        log.warning("No catalogue for the site's language %r (Language of the config): English", written)
+        return DEFAULT_LANGUAGE
+    return code
 
 
 def fill(text, fields):

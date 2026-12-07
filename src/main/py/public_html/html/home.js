@@ -536,14 +536,23 @@
         select.className = "language";
         select.title = TEXTS.language;
         select.setAttribute("aria-label", TEXTS.language);
-        const languages = PAGE.languages || {};
-        Object.keys(languages).forEach((code) => {
-            const name = languages[code];
+        (PAGE.languages || []).forEach((code) => {
+            const name = languageName(code);
             select.add(new Option(code === PAGE.site_language ? TEXTS.site_language.replace("{name}", name) : name,
                 code));
         });
         select.value = PAGE.language;
         return select;
+    }
+
+    // A language named in itself by the browser: "Deutsch", "日本語"... (its code without Intl.DisplayNames)
+    function languageName(code) {
+        try {
+            const name = new Intl.DisplayNames([code], {type: "language"}).of(code);
+            return name.charAt(0).toLocaleUpperCase(code) + name.slice(1);
+        } catch (error) {
+            return code;
+        }
     }
 
     function chooseLanguage(code) {

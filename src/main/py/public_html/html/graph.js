@@ -19,7 +19,7 @@ const TICK_STEPS = [["h", 1], ["h", 2], ["h", 3], ["h", 6], ["h", 12], ["d", 1],
     ["m", 1], ["m", 2], ["m", 3], ["m", 6], ["y", 1], ["y", 2], ["y", 5]];
 const UNIT_SECONDS = {h: 3600, d: 86400, m: 30.44 * 86400, y: 365.25 * 86400};
 // Texts needed before measures.json could send those of the page's language (or if it cannot be read)
-const FALLBACK_TEXTS = {loading: "Loading…", load_failed: "Could not load the measures ({error})"};
+const FALLBACK_TEXTS = {title: "Graph", loading: "Loading…", load_failed: "Could not load the measures ({error})"};
 
 const state = {
     sensor: null,
