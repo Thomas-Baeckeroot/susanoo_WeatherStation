@@ -3,9 +3,10 @@
 
 """
 Export page: the visitor chooses sensors, a period and the values (every measure, or averages over 10 minutes, an
-hour or a day, with their minimum and maximum), then downloads them as a CSV file (export.csv.py):
-    export.html[?sensor=temp_ext][&from=2026-11-01][&to=2026-11-30][&step=3600][&minmax=1]
-(the graph page's link gives its sensor and period; default: all the sensors, the last 30 days, every measure).
+hour or a day, with their minimum and maximum), then downloads them as an Excel or CSV file (export.csv.py):
+    export.html[?sensor=temp_ext][&from=2026-11-01][&to=2026-11-30][&step=3600][&minmax=1][&format=csv-comma]
+(the graph page's link gives its sensor and period; default: all the sensors, the last 30 days, every measure, an
+Excel file).
 A form, which works without JavaScript too; html/export.js (written into the page, as html/export.css) adds the
 shortcuts of the period and the size of the file, refused beyond what Excel opens (as export.csv.py).
 Texts in the visitor's or the site's language (i18n.py).
@@ -37,6 +38,10 @@ RECENT_SECONDS = 2 * 86400
 PRESETS = (("7", "graph.spans.604800"), ("30", "graph.spans.2592000"), ("365", "graph.spans.31536000"),
            ("all", "export.all_period"))
 UNGROUPED = "_sensors"
+# Files (format of export.csv.py), the first one by default: Excel's opens the same whatever the computer's regional
+# settings, a CSV file only with its separators (csv_export.CSV_FORMATS)
+FORMATS = (("xlsx", "export.format_xlsx"), ("csv-semicolon", "export.format_csv_semicolon"),
+           ("csv-comma", "export.format_csv_comma"))
 
 
 def page_file(name):
@@ -104,7 +109,8 @@ def form_html(sensors, spans, parameters, now, texts):
     step = parameters.get("step", [""])[0]
     step = step if step in [str(s) for s in csv_export.STEPS] else str(csv_export.MINUTE)
     minmax = parameters.get("minmax", [""])[0] in ("1", "on", "true")
-    separator, decimal = csv_export.dialect(texts)
+    file_format = parameters.get("format", [""])[0]
+    file_format = file_format if file_format in dict(FORMATS) else FORMATS[0][0]
     dates = ' min="' + earliest + '" max="' + today + '" required'
     return ('<form id="export" action="export.csv" method="get">\n'
             '<fieldset><legend>' + escape_html(texts("export.sensors")) + '</legend>'
@@ -125,10 +131,15 @@ def form_html(sensors, spans, parameters, now, texts):
                     escape_html(texts("export.steps." + str(s))) + '</option>' for s in csv_export.STEPS) +
             '</select><label><input type="checkbox" name="minmax" value="1"' + (" checked" if minmax else "") + '> ' +
             escape_html(texts("export.minmax")) + '</label></div></fieldset>\n'
+            '<fieldset><legend>' + escape_html(texts("export.format")) + '</legend><div class="row">'
+            '<select name="format" aria-label="' + escape_html(texts("export.format")) + '">' +
+            "".join('<option value="' + value + '"' + (" selected" if value == file_format else "") + '>' +
+                    escape_html(texts(text)) + '</option>' for value, text in FORMATS) +
+            '</select></div></fieldset>\n'
             '<p id="estimate" class="estimate" aria-live="polite"></p>\n'
             '<button type="submit" class="download">⬇ ' + escape_html(texts("export.download")) + '</button>\n'
             '</form>\n'
-            '<p class="note">' + escape_html(texts("export.note", separator=separator, decimal=decimal)) + '</p>\n')
+            '<p class="note">' + escape_html(texts("export.note")) + '</p>\n')
 
 
 def main():

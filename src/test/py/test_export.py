@@ -28,6 +28,8 @@ import time
 import types
 import unittest
 from unittest import mock
+import xml.etree.ElementTree as ElementTree
+import zipfile
 
 PUBLIC_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "main", "py", "public_html")
 REPOSITORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
@@ -35,8 +37,28 @@ sys.path.insert(0, os.path.abspath(PUBLIC_HTML))
 
 import csv_export  # noqa: E402
 import i18n  # noqa: E402
+import xlsx  # noqa: E402
 
 DAY = 86400
+SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+
+def sheet_rows(data):
+    """[[(style, value or text)]] of the rows of an Excel file of xlsx.Book (bytes): each part read as XML."""
+    with zipfile.ZipFile(io.BytesIO(data)) as book:
+        assert book.testzip() is None
+        for name in book.namelist():
+            ElementTree.fromstring(book.read(name))
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+    rows = []
+    for row in sheet.iter(SHEET + "row"):
+        cells = []
+        for cell in row:
+            value = cell.find(SHEET + "v")
+            text = cell.find(SHEET + "is/" + SHEET + "t")
+            cells.append((cell.get("s"), value.text if value is not None else text.text if text is not None else None))
+        rows.append(cells)
+    return rows
 
 
 @contextlib.contextmanager
@@ -285,7 +307,13 @@ class CsvExportTest(unittest.TestCase):
         self.assertEqual((";", ","), csv_export.dialect(i18n.Texts("fr")))
         self.assertEqual((",", "."), csv_export.dialect(i18n.Texts("en")))
         self.assertEqual((",", "."), csv_export.dialect(i18n.Texts("ja")))
+        # Chosen on the page: the separators of the computer's regional settings, whatever the page's language
+        self.assertEqual((",", "."), csv_export.dialect(i18n.Texts("fr"), "csv-comma"))
+        self.assertEqual((";", ","), csv_export.dialect(i18n.Texts("en"), "csv-semicolon"))
+        self.assertEqual((";", ","), csv_export.dialect(i18n.Texts("fr"), "xlsx"))
         sensors = [{"name": "temp_ext"}]
+        self.assertEqual("meteo_temp_ext_2026-11-01_2026-11-30.xlsx",
+                         csv_export.file_name(i18n.Texts("fr"), sensors, "2026-11-01", "2026-11-30", "xlsx"))
         self.assertEqual("meteo_temp_ext_2026-11-01_2026-11-30.csv",
                          csv_export.file_name(i18n.Texts("fr"), sensors, "2026-11-01", "2026-11-30"))
         self.assertEqual("weather_2026-11-01_2026-11-30.csv",
@@ -294,6 +322,34 @@ class CsvExportTest(unittest.TestCase):
             with self.subTest(code):
                 self.assertRegex(i18n.Texts(code)("export.file_name"), r"^[a-z0-9_-]+$")
                 self.assertIn(i18n.Texts(code)("format.decimal"), (",", "."))
+
+
+class XlsxTest(unittest.TestCase):
+    def test_dates(self):
+        # Excel's numbers of days (shown as dates): 1 January 2000 is its day 36526
+        self.assertEqual("36526", xlsx.serial("2000-01-01"))
+        self.assertEqual("36526.5", xlsx.serial("2000-01-01 12:00"))
+        self.assertEqual("46363.981944444444", xlsx.serial("2026-12-07 23:34"))
+
+    def test_book(self):
+        out = io.BytesIO()
+        book = xlsx.Book(out, "meteo", ["Date", "<b>Ancien</b> & \"Davis\"", "=CPU\x01"], False)
+        book.rows(["2026-12-07 00:00;3.0;;-0.5", "2026-12-07 00:10;;2.5;"])
+        book.rows(["2026-12-07 00:20;1;2;3"])
+        book.note("Export incomplet")
+        book.close()
+        book.close()  # once only
+        self.assertEqual([[("3", "Date"), ("3", '<b>Ancien</b> & "Davis"'), ("3", "=CPU")],  # texts, not formulas
+                          [("1", "46363.0"), (None, "3.0"), (None, None), (None, "-0.5")],
+                          [("1", "46363.006944444445"), (None, None), (None, "2.5"), (None, None)],
+                          [("1", "46363.01388888889"), (None, "1"), (None, "2"), (None, "3")],
+                          [(None, "Export incomplet")]], sheet_rows(out.getvalue()))
+        with zipfile.ZipFile(io.BytesIO(out.getvalue())) as book:
+            self.assertEqual(["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels",
+                              "xl/styles.xml", "xl/worksheets/sheet1.xml"], book.namelist())
+            self.assertIn(b'<sheet name="meteo" sheetId="1" r:id="rId1"/>', book.read("xl/workbook.xml"))
+            self.assertIn(b'<col min="1" max="1" width="17" customWidth="1"/>',  # a time not shown as "####"
+                          book.read("xl/worksheets/sheet1.xml"))
 
 
 class ExportScriptsTest(unittest.TestCase):
@@ -533,6 +589,55 @@ class ExportScriptsTest(unittest.TestCase):
             with open(os.path.join(self.home, ".cache", "measures-json-slots", "%d.lock" % slot), "w") as lock_file:
                 fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_excel_file(self):
+        day = self.days_ago(1)
+        with self.assertLogs("export.csv", "INFO") as logs:
+            head, body = self.run_script("export.csv", "sensor=temp_ext,dv_wdir,dv_rain&from=" + day + "&to=" + day +
+                                         "&step=3600&minmax=1&format=xlsx")
+        self.assertIn("Content-Type: " + xlsx.CONTENT_TYPE, head)
+        self.assertIn('Content-Disposition: attachment; filename="meteo_' + day + "_" + day + '.xlsx"', head)
+        self.assertIn("(xlsx)", logs.output[-1])
+        rows = sheet_rows(body)
+        self.assertEqual(["Date", "Température (°C) moyenne", "Température (°C) min", "Température (°C) max",
+                          "Direction du vent (°)", "Pluie depuis minuit (mm) cumul"], [text for _, text in rows[0]])
+        # Numbers with decimal points whatever the language, local times as Excel's numbers of days
+        self.assertEqual([("1", xlsx.serial(day + " 00:00")), (None, "3.45"), (None, "3.0"), (None, "3.9"),
+                          (None, "0.0"), (None, "0.0")], rows[1])
+        self.assertEqual(25, len(rows), rows[-1])  # 24 hours (23 or 25 when the clocks change)
+        # Days: shown as days, without time
+        _, body = self.run_script("export.csv", "sensor=dv_rain&from=" + day + "&to=" + day + "&step=86400&format=xlsx")
+        self.assertEqual([[("3", "Date"), ("3", "Pluie depuis minuit (mm) cumul")], [("2", xlsx.serial(day)),
+                                                                                     (None, "4.8")]],
+                         sheet_rows(body))
+
+    def test_csv_formats(self):
+        # Chosen on the page, whatever its language: the separators of the computer's regional settings
+        day = self.days_ago(1)
+        _, body = self.run_script("export.csv", "sensor=temp_ext&from=" + day + "&to=" + day +
+                                  "&step=3600&format=csv-comma")
+        self.assertEqual(["Date,Température (°C)", day + " 00:00,3.45"], body.decode("utf-8-sig").split("\r\n")[:2])
+        os.environ["HTTP_COOKIE"] = "lang=en"
+        _, body = self.run_script("export.csv", "sensor=temp_ext&from=" + day + "&to=" + day +
+                                  "&step=3600&format=csv-semicolon")
+        self.assertEqual(["Date;Température (°C)", day + " 00:00;3,45"], body.decode("utf-8-sig").split("\r\n")[:2])
+
+    def test_excel_file_cut_or_left(self):
+        # Cut at the lines Excel opens: the last row tells why; the file stays whole
+        with mock.patch.object(csv_export, "MAX_ROWS", 1000), mock.patch.object(csv_export, "estimated_rows",
+                                                                               return_value=0):
+            _, body = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(1) + "&to=" +
+                                      self.days_ago(0) + "&format=xlsx")
+        self.assertEqual([(None, "Export incomplet : plus de 1000 lignes, le maximum qu'Excel ouvre. Choisissez "
+                                 "une période plus courte ou des moyennes.")], sheet_rows(body)[-1])
+        # The visitor leaves after the first part: the reading stops, the rest written for nobody without error
+        output = CancelledDownload()
+        with self.assertLogs("export.csv", "INFO") as logs:
+            self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(30) + "&to=" + self.days_ago(0) +
+                            "&format=xlsx", output=output)
+        self.assertIn("left by the client", logs.output[-1])
+        self.assertTrue(output.getvalue().startswith(b"Content-Type: " + xlsx.CONTENT_TYPE.encode()))
+        self.assertLess(len([sql for sql, _ in self.queries if sql.startswith("SELECT GROUP_CONCAT")]), 4)
+
     def test_download_cancelled(self):
         # The headers and the header line written, then the visitor leaves: the reading stops after its first chunk
         output = CancelledDownload()
@@ -568,7 +673,12 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertIn('name="from" value="' + self.days_ago(29) + '" min="' + csv_export.local_date(1600000000) +
                       '" max="' + self.days_ago(0) + '"', page)
         self.assertIn('<option value="60" selected>Chaque mesure (à la minute)</option>', page)
-        self.assertIn("Colonnes séparées par « ; », séparateur décimal « , »", page)
+        # An Excel file by default (the same whatever the computer's regional settings), or a CSV file
+        self.assertIn('<select name="format" aria-label="Fichier"><option value="xlsx" selected>Excel (.xlsx)</option>'
+                      '<option value="csv-semicolon">CSV, colonnes séparées par « ; », virgule décimale</option>'
+                      '<option value="csv-comma">CSV, colonnes séparées par « , », point décimal</option></select>',
+                      page)
+        self.assertIn("Un fichier CSV ne s&#x27;ouvre bien qu&#x27;avec les séparateurs des réglages régionaux", page)
         data = json.loads(re.search(r"window\.susanooExport = (.*);\n</script>", page).group(1))
         self.assertEqual(("fr", csv_export.MAX_ROWS, self.days_ago(0)), (data["language"], data["maxRows"],
                                                                          data["today"]))
@@ -580,7 +690,8 @@ class ExportScriptsTest(unittest.TestCase):
     def test_export_page_from_the_graph_page(self):
         # The graph page's link: its sensor and the days of its period
         os.environ["HTTP_COOKIE"] = "lang=en"
-        _, body = self.run_script("export.html", "sensor=dv_wdir&from=2026-11-01&to=2026-11-30&step=3600&minmax=1")
+        _, body = self.run_script("export.html", "sensor=dv_wdir&from=2026-11-01&to=2026-11-30&step=3600&minmax=1"
+                                                 "&format=csv-comma")
         page = body.decode("utf-8")
         self.assertIn("<h1>Export the data</h1>", page)
         self.assertEqual(["dv_wdir"], re.findall(r'name="sensor" value="([^"]+)" checked', page))
@@ -588,7 +699,9 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertIn('name="to" value="2026-11-30"', page)
         self.assertIn('<option value="3600" selected>', page)
         self.assertIn('name="minmax" value="1" checked', page)
-        self.assertIn("Columns are separated by “,” and the decimal mark is “.”", page)
+        self.assertIn('<option value="csv-comma" selected>', page)
+        self.assertIn("A CSV file opens well only with the separators of the computer&#x27;s regional settings.",
+                      page)
         # Days the date inputs would refuse (the browser would not send the form): from the first measure (the
         # oldest sensor's, 2020-09-13) to the station's today (a visitor in a time zone ahead of it)
         _, body = self.run_script("export.html", "sensor=old&from=2019-06-01&to=" + self.days_ago(-1))

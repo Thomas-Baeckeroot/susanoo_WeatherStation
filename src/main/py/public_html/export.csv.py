@@ -2,15 +2,16 @@
 # -*- coding: utf-8 -*-
 
 """
-Measures of chosen sensors as a CSV file, downloaded from the export page (export.html.py):
+Measures of chosen sensors as a CSV or Excel file, downloaded from the export page (export.html.py):
     export.csv?sensor=temp_ext&sensor=pressure[&from=2026-11-01][&to=2026-11-30][&step=60|600|3600|86400][&minmax=1]
+        [&format=xlsx|csv-semicolon|csv-comma]
 One line per minute (default: every measure), 10 minutes, hour or local day of [from, to] (local dates, both
 included; without "to": up to today, without "from": from the first measure of the sensors, so that a link kept as
 a bookmark downloads all their measures, always up to date), one column per sensor (three with minmax: average,
-minimum, maximum), see csv_export.py. Written for the
-spreadsheets of the page's language (visitor's or site's, i18n.py): UTF-8 with a BOM (else Excel reads it as
-ANSI), ";" between the columns and a decimal comma where the decimal mark is a comma (French, German...), else ","
-and a decimal point.
+minimum, maximum), see csv_export.py. "xlsx": an Excel file (xlsx.py), read the same whatever the computer's
+regional settings. Else a CSV file, UTF-8 with a BOM (else Excel reads it as ANSI): "csv-semicolon", ";" between the
+columns and a decimal comma, "csv-comma", "," and a decimal point (csv_export.CSV_FORMATS: a spreadsheet expects the
+separators of the computer's regional settings), else those of the page's language (visitor's or site's, i18n.py).
 
 Written as it is read (a year of minutes is ~12 MB): the browser shows the download at once, and a visitor who
 cancels it stops the reading (the next write fails), as a download without progress for 1 to 2 minutes (paused).
@@ -33,6 +34,7 @@ import chart
 import csv_export
 import db_module
 import i18n
+import xlsx
 
 logging.basicConfig(
     filename=db_module.get_home() + "/susanoo-web.log",
@@ -50,6 +52,8 @@ NICENESS = 10
 STALL_SECONDS = 60
 # The visitor is gone: download cancelled, connection lost or timed out, no progress for STALL_SECONDS
 VISITOR_GONE = (BrokenPipeError, ConnectionResetError, TimeoutError, BlockingIOError)
+# Bytes kept before they are sent: zipfile writes the Excel file in small parts
+BUFFER_BYTES = 65536
 
 
 class ExportError(Exception):
@@ -57,8 +61,9 @@ class ExportError(Exception):
 
 
 def parse_request(parameters, texts, now):
-    """(sensor names, first day, last day, step, minmax) of the request; ExportError if invalid. Days "YYYY-MM-DD":
-    the last one today without "to", the first one None without "from" (the first measure: see main())."""
+    """(sensor names, first day, last day, step, minmax, format) of the request; ExportError if invalid. Days
+    "YYYY-MM-DD": the last one today without "to", the first one None without "from" (the first measure: see
+    main()). Format: "xlsx", one of csv_export.CSV_FORMATS, else "" (a CSV file in the page's language)."""
     names = []
     for value in parameters.get("sensor", []):
         for name in value.split(","):
@@ -75,7 +80,8 @@ def parse_request(parameters, texts, now):
         step = None
     step = step if step in csv_export.STEPS else csv_export.MINUTE
     minmax = parameters.get("minmax", [""])[0] in ("1", "on", "true")
-    return names, first_day, last_day, step, minmax
+    file_format = parameters.get("format", [""])[0]
+    return names, first_day, last_day, step, minmax, file_format
 
 
 def period(first_day, last_day, texts, now):
@@ -118,6 +124,57 @@ def send(out, data):
     out.flush()
 
 
+class Download:
+    """The file sent to the visitor: bytes kept until BUFFER_BYTES or flush(), then sent whole (send()) and counted.
+    Once the visitor is gone, nothing more is sent (the end of an unfinished file, when closed for nobody)."""
+
+    def __init__(self, out):
+        self.out = out
+        self.parts = []
+        self.waiting = self.sent = 0
+        self.gone = False
+
+    def write(self, data):
+        if not self.gone:
+            self.parts.append(bytes(data))
+            self.waiting += len(data)
+            if self.waiting >= BUFFER_BYTES:
+                self.flush()
+        return len(data)
+
+    def flush(self):
+        if self.gone or not self.parts:
+            return
+        data = b"".join(self.parts)
+        self.parts, self.waiting = [], 0
+        try:
+            send(self.out, data)
+        except VISITOR_GONE:
+            self.gone = True
+            raise
+        self.sent += len(data)
+
+
+class CsvFile:
+    """A CSV file written to a Download, as xlsx.Book: its first line `header` (csv_export.header()), rows(),
+    note(), close()."""
+
+    def __init__(self, download, header, separator, decimal):
+        self.download, self.separator, self.decimal = download, separator, decimal
+        # The BOM: Excel reads the file as UTF-8 (else as ANSI: accents garbled)
+        download.write(("\ufeff" + header + "\r\n").encode("utf-8"))
+
+    def rows(self, lines):
+        self.download.write((csv_export.localised(lines, self.separator, self.decimal) + "\r\n").encode("utf-8"))
+
+    def note(self, message):
+        """A last line starting with "#": why the file stops there."""
+        self.download.write(("# " + message + "\r\n").encode("utf-8"))
+
+    def close(self):
+        pass
+
+
 def error_page(texts, message):
     """A page with the message (instead of a file) and a link back to the choices, kept by the browser."""
     out = sys.stdout
@@ -132,10 +189,10 @@ def error_page(texts, message):
     out.flush()
 
 
-def export(out, curs, sensors, start, end, step, minmax, texts):
-    """Writes the lines of the file (after its header) to the binary stream `out`. Returns (lines, bytes)."""
-    separator, decimal = csv_export.dialect(texts)
-    lines = size = 0
+def export(book, download, curs, sensors, start, end, step, minmax, texts):
+    """Writes the lines of the file (after its header) to `book` (CsvFile, xlsx.Book), sent chunk by chunk.
+    Returns their number."""
+    lines = 0
     for chunk_start, chunk_end, offset in csv_export.chunks(start, end, step):
         chunk = csv_export.chunk_lines(curs, sensors, step, minmax, chunk_start, chunk_end, offset)
         if not chunk:
@@ -143,10 +200,9 @@ def export(out, curs, sensors, start, end, step, minmax, texts):
         lines += len(chunk)
         if lines > csv_export.MAX_ROWS:  # more than estimated (e.g. a sensor measured more often lately)
             raise ExportError(texts("export.truncated", max=csv_export.MAX_ROWS))
-        data = (csv_export.localised(chunk, separator, decimal) + "\r\n").encode("utf-8")
-        send(out, data)
-        size += len(data)
-    return lines, size
+        book.rows(chunk)
+        download.flush()
+    return lines
 
 
 def main():
@@ -156,9 +212,11 @@ def main():
     parameters = urllib.parse.parse_qs(os.environ.get("QUERY_STRING", ""))
     out = getattr(sys.stdout, "buffer", None) or sys.stdout
     limit_stalls(out)
+    download = Download(out)
     written = False  # the file's headers are sent: an error can only be told in the file
+    book = None
     try:
-        names, first_day, last_day, step, minmax = parse_request(parameters, texts, now)
+        names, first_day, last_day, step, minmax, file_format = parse_request(parameters, texts, now)
         conn = db_module.get_conn()
         try:
             curs = conn.cursor()
@@ -182,26 +240,34 @@ def main():
                 if not allowed:
                     log.warning("%s %d s: busy, long reads already running", names, end - start)
                     raise ExportError(texts("errors.busy"))
-                separator, _ = csv_export.dialect(texts)
                 # All built before the first byte is sent: an error until then gets a page, not a file holding one
-                head = ("Content-Type: text/csv; charset=utf-8\r\n"
-                        "Content-Disposition: attachment; filename=\"" +
-                        csv_export.file_name(texts, sensors, first_day, last_day) + "\"\r\n"
+                excel = file_format == "xlsx"
+                separator, decimal = csv_export.dialect(texts, file_format)
+                columns = csv_export.columns(sensors, step, minmax, texts)
+                header = csv_export.header(sensors, step, minmax, texts, separator)
+                name = csv_export.file_name(texts, sensors, first_day, last_day, "xlsx" if excel else "csv")
+                head = ("Content-Type: " + (xlsx.CONTENT_TYPE if excel else "text/csv; charset=utf-8") + "\r\n"
+                        "Content-Disposition: attachment; filename=\"" + name + "\"\r\n"
                         "Cache-Control: no-store\r\n"
                         "X-Content-Type-Options: nosniff\r\n\r\n").encode("ascii")
-                # The BOM: Excel reads the file as UTF-8 (else as ANSI: accents garbled)
-                first_line = ("\ufeff" + csv_export.header(sensors, step, minmax, texts, separator) + "\r\n"
-                              ).encode("utf-8")
                 written = True
-                send(out, head + first_line)
-                lines, size = export(out, curs, sensors, start, end, step, minmax, texts)
+                download.write(head)
+                book = (xlsx.Book(download, name.split("_")[0], columns, step == csv_export.DAY) if excel
+                        else CsvFile(download, header, separator, decimal))
+                download.flush()
+                lines = export(book, download, curs, sensors, start, end, step, minmax, texts)
+                book.close()
+                download.flush()
         finally:
             conn.close()
-        log.info("%s %s to %s by %d s%s: %d lines, %d bytes in %.1f s", ",".join(names), first_day, last_day, step,
-                 " with min and max" if minmax else "", lines, size, time.monotonic() - started)
+        log.info("%s %s to %s by %d s%s%s: %d lines, %d bytes in %.1f s", ",".join(names), first_day, last_day,
+                 step, " with min and max" if minmax else "", " (xlsx)" if excel else "", lines, download.sent,
+                 time.monotonic() - started)
     except VISITOR_GONE as error:
         # The visitor cancelled the download, lost the connection or let it stall: nothing to tell, nobody to tell it to
         log.info("Export of %r left by the client after %.1f s: %r", parameters, time.monotonic() - started, error)
+        if book is not None:
+            book.close()  # its end written for nobody (download.gone), not when the objects are deleted
     except Exception as error:
         if isinstance(error, ExportError):
             log.info("Export of %r refused: %s", parameters, error)
@@ -216,7 +282,10 @@ def main():
             if written:
                 # A file cut at the lines Excel opens says so; any other error: the reading could not go on
                 line = message if isinstance(error, ExportError) else texts("export.interrupted") + " (" + message + ")"
-                send(out, ("# " + line + "\r\n").encode("utf-8"))
+                if book is not None:
+                    book.note(line)
+                    book.close()
+                download.flush()
             else:
                 error_page(texts, message)
         except VISITOR_GONE:

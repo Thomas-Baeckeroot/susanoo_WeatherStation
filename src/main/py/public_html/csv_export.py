@@ -231,9 +231,17 @@ def chunk_lines(curs, sensors, step, minmax, chunk_start, chunk_end, offset):
     return [";".join(rows[key]) for key in sorted(rows, key=lambda key: (len(key), key))]
 
 
-def dialect(texts):
-    """(separator, decimal mark) of the page's language, as its spreadsheets read them: "," decimal mark
-    (format.decimal of the catalogue, e.g. French, German) with ";" between the columns, else "." with ","."""
+# CSV files of the export page: (separator, decimal mark). A spreadsheet reads a CSV file with those of the
+# computer's regional settings (Excel on a Mac set to English (Switzerland): "," and "."), not of its language
+CSV_FORMATS = {"csv-semicolon": (";", ","), "csv-comma": (",", ".")}
+
+
+def dialect(texts, file_format=None):
+    """(separator, decimal mark) of a CSV file: the chosen one of CSV_FORMATS, else those of the page's language:
+    ";" with a decimal comma where it is one (format.decimal of the catalogue, e.g. French, German), else "," and a
+    decimal point."""
+    if file_format in CSV_FORMATS:
+        return CSV_FORMATS[file_format]
     decimal = texts("format.decimal")
     return (";", ",") if decimal == "," else (",", ".")
 
@@ -257,23 +265,28 @@ def cell(text):
 
 
 def header(sensors, step, minmax, texts, separator):
-    """First line of the file: the date, then each sensor's columns, named with their unit."""
-    columns = [texts("export.date_column")]
+    """First line of a CSV file: columns() quoted (cell())."""
+    return separator.join(cell(column) for column in columns(sensors, step, minmax, texts))
+
+
+def columns(sensors, step, minmax, texts):
+    """Names of the columns: the date, then each sensor's, with their unit."""
+    names = [texts("export.date_column")]
     for sensor in sensors:
         name = sensor["label"] + (" (" + sensor["unit"] + ")" if sensor["unit"] else "")
         if value_columns(sensor, step, minmax) == 3:
-            columns += [texts("export.column_average", sensor=name), texts("export.column_min", sensor=name),
+            names += [texts("export.column_average", sensor=name), texts("export.column_min", sensor=name),
                         texts("export.column_max", sensor=name)]
         elif sensor["cumulative"] and step != MINUTE:  # the total at the end of the period, not an average
-            columns.append(texts("export.column_total", sensor=name))
+            names.append(texts("export.column_total", sensor=name))
         else:
-            columns.append(name)
-    return separator.join(cell(column) for column in columns)
+            names.append(name)
+    return names
 
 
-def file_name(texts, sensors, first_day, last_day):
+def file_name(texts, sensors, first_day, last_day, extension="csv"):
     """Name of the file: "weather_2026-11-01_2026-11-30.csv", with the sensor's name when there is one."""
     prefix = re.sub(r"[^A-Za-z0-9_-]", "", texts("export.file_name")) or "weather"
     if len(sensors) == 1:
         prefix += "_" + re.sub(r"[^A-Za-z0-9_-]", "", sensors[0]["name"])
-    return "%s_%s_%s.csv" % (prefix, first_day, last_day)
+    return "%s_%s_%s.%s" % (prefix, first_day, last_day, extension)

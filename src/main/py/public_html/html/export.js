@@ -12,10 +12,13 @@
     const to = form.elements.to;
     const step = form.elements.step;
     const minmax = form.elements.minmax;
+    const format = form.elements.format;
     const estimate = document.getElementById("estimate");
     // Measures read beyond which the visitor is told that the file may take minutes: the NAS reads ~75 000 a second
     // (its 14 million measures of 2020 to 2026 in 3 minutes), a Raspberry Pi fewer
     const MANY_MEASURES = 2000000;
+    // An Excel file is compressed: from a fifth (to the minute) to half (daily) of the CSV file's size
+    const EXCEL_SIZE = 0.25;
     const download = form.querySelector("button[type=submit]");
 
     // The text {fields} replaced (as i18n.fill())
@@ -80,8 +83,10 @@
                 width += count * (1 + 6 * finest / intervals[index]);
             });
             valid = rows <= PAGE.maxRows;
+            const excel = format && format.value === "xlsx";
             message = fill(valid ? PAGE.texts.estimate : PAGE.texts.too_many_rows, {
-                rows: number(rows), columns: number(columns), size: size(rows * width), max: number(PAGE.maxRows),
+                rows: number(rows), columns: number(columns), size: size(rows * width * (excel ? EXCEL_SIZE : 1)),
+                max: number(PAGE.maxRows),
             });
             // Measures read: each sensor's over its part of the period
             let measures = 0;
