@@ -27,6 +27,7 @@ import tempfile
 import time
 import types
 import unittest
+import urllib.parse
 from unittest import mock
 import xml.etree.ElementTree as ElementTree
 import zipfile
@@ -119,6 +120,7 @@ class FakeCursor:
     MariaDB computes is checked by MariaDBExportTest)."""
     failing_after = None  # number of bucket queries answered before one fails (e.g. a lost connection)
     now = None
+    zone_shift = 0  # seconds added to MariaDB's local times: its time zone not the web server's
 
     def __init__(self, log):
         self.log = log
@@ -130,6 +132,8 @@ class FakeCursor:
         self.log.append((sql, params))
         if sql.startswith("SET SESSION"):
             self.rows = []
+        elif sql.startswith("SELECT FROM_UNIXTIME(%s), FROM_UNIXTIME(%s)"):
+            self.rows = [tuple(datetime.datetime.fromtimestamp(epoch + FakeCursor.zone_shift) for epoch in params)]
         elif sql.startswith("SELECT name, priority, sensor_label"):
             self.rows = SENSORS
         elif sql.startswith("SELECT name FROM sensors WHERE graph_kind"):
@@ -377,6 +381,7 @@ class ExportScriptsTest(unittest.TestCase):
         for name in ("QUERY_STRING", "HTTP_COOKIE"):
             os.environ.pop(name, None)
         FakeCursor.failing_after = None
+        FakeCursor.zone_shift = 0
         shutil.rmtree(self.home, ignore_errors=True)
 
     def run_script(self, name, query, output=None, **settings):
@@ -451,13 +456,14 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertIn("Capteur inconnu : nope, cam&#x27;",
                       self.error_page("sensor=temp_ext,nope&sensor=cam'&from=" + today + "&to=" + today))
         for period in ("from=2026-12-02&to=2026-12-01", "from=2026-02-30&to=2026-03-01", "to=2026-02-30",
+                       "to=2026-11-30%0A", "to=" + urllib.parse.quote("٢٠٢٦-١١-٣٠"),  # the file name's header line
                        "from=" + self.days_ago(-1),  # after today, the default end
                        "from=" + today + "&to=" + self.days_ago(-5)):  # far in the future: nothing to read
             with self.subTest(period):
                 self.assertIn("Période invalide", self.error_page("sensor=temp_ext&" + period))
         # More lines than Excel opens: from the first measure of 'old' (2020) to the minute of temp_ext
         page = self.error_page("sensor=temp_ext,old&from=" + self.days_ago(3000) + "&to=" + today)
-        self.assertIn(" lignes : plus qu&#x27;Excel n&#x27;en ouvre (1048575)", page)
+        self.assertIn(" lignes : plus qu&#x27;Excel n&#x27;en ouvre (1048574)", page)
         self.assertIn('<a href="export.html" onclick="history.back(); return false;">← Retour</a>', page)
         # temp_ext alone: measured for 400 days, ~576 000 lines (none before its first measure): served (its
         # headers and header line only: the visitor leaves, as reading it all with FakeCursor takes a minute on the NAS)
@@ -509,8 +515,40 @@ class ExportScriptsTest(unittest.TestCase):
                                          self.days_ago(0))
         self.assertIn("text/csv", head)
         lines = body.decode("utf-8-sig").split("\r\n")
+        self.assertEqual(1000, len(lines) - 3)  # up to the limit (part of a chunk): header, lines, note, ""
         self.assertEqual("# Export incomplet : plus de 1000 lignes, le maximum qu'Excel ouvre. Choisissez une "
                          "période plus courte ou des moyennes.", lines[-2])
+
+    def test_time_zone_not_the_servers(self):
+        # MariaDB in UTC (a Docker container...) would date the lines hours off: refused, the reason in the log
+        FakeCursor.zone_shift = -3600
+        with self.assertLogs("export.csv", "ERROR") as logs:
+            page = self.error_page("sensor=temp_ext&from=" + self.days_ago(1) + "&to=" + self.days_ago(0))
+        self.assertIn("Erreur du serveur", page)
+        self.assertIn("MariaDB's time zone is not the web server's", logs.output[0])
+
+    def test_slot_free_while_sending(self):
+        # The long-read slot is held while reading a chunk only: a visitor reading slowly never keeps it
+        folder = os.path.join(self.home, ".cache", "measures-json-slots")
+
+        class SlotsChecked(io.BytesIO):
+            held = []
+
+            def write(self, data):
+                for slot in range(2):
+                    with open(os.path.join(folder, "%d.lock" % slot), "w") as lock_file:
+                        try:
+                            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            SlotsChecked.held.append(slot)
+                return super().write(data)
+
+        for file_format in ("csv-semicolon", "xlsx"):
+            output = SlotsChecked()
+            self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(20) + "&to=" + self.days_ago(0) +
+                            "&format=" + file_format, output=output)
+            self.assertGreater(len(output.getvalue()), 100000)  # 3 chunks
+            self.assertEqual([], SlotsChecked.held, file_format)
 
     def test_long_exports_limited(self):
         folder = os.path.join(self.home, ".cache", "measures-json-slots")
@@ -627,8 +665,10 @@ class ExportScriptsTest(unittest.TestCase):
                                                                                return_value=0):
             _, body = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(1) + "&to=" +
                                       self.days_ago(0) + "&format=xlsx")
+        rows = sheet_rows(body)
+        self.assertEqual(1002, len(rows))  # header, 1000 lines, note
         self.assertEqual([(None, "Export incomplet : plus de 1000 lignes, le maximum qu'Excel ouvre. Choisissez "
-                                 "une période plus courte ou des moyennes.")], sheet_rows(body)[-1])
+                                 "une période plus courte ou des moyennes.")], rows[-1])
         # The visitor leaves after the first part: the reading stops, the rest written for nobody without error
         output = CancelledDownload()
         with self.assertLogs("export.csv", "INFO") as logs:
@@ -789,6 +829,9 @@ class MariaDBExportTest(unittest.TestCase):
         for chunk_start, chunk_end, offset in csv_export.chunks(start, end, step):
             result += csv_export.chunk_lines(self.curs, sensors, step, minmax, chunk_start, chunk_end, offset)
         return result
+
+    def test_time_zone(self):
+        self.assertIsNone(csv_export.time_zone_mismatch(self.curs))
 
     def test_sensors_and_spans(self):
         sensors = self.sensors()

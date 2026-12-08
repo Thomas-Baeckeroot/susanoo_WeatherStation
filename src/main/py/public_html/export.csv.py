@@ -15,9 +15,10 @@ separators of the computer's regional settings), else those of the page's langua
 
 Written as it is read (a year of minutes is ~12 MB): the browser shows the download at once, and a visitor who
 cancels it stops the reading (the next write fails), as a download without progress for 1 to 2 minutes (paused).
-Each export takes one of the slots of the graphs' long reads (chart.long_read_slot(): the NAS's disks are the index
-page's too); at most csv_export.MAX_ROWS lines (what Excel opens). An error before the first line: a page with the
-message (CGI scripts of http.server cannot set the HTTP status); after it: a last line starting with "#".
+Each export reads holding one of the slots of the graphs' long reads (chart.long_read_slot(): the NAS's disks are
+the index page's too), not while the visitor receives the lines; at most csv_export.MAX_ROWS lines (what Excel
+opens). An error before the first line: a page with the message (CGI scripts of http.server cannot set the HTTP
+status); after it: a last line telling it (starting with "#" in a CSV file).
 """
 
 import errno
@@ -54,6 +55,9 @@ STALL_SECONDS = 60
 VISITOR_GONE = (BrokenPipeError, ConnectionResetError, TimeoutError, BlockingIOError)
 # Bytes kept before they are sent: zipfile writes the Excel file in small parts
 BUFFER_BYTES = 65536
+# Longest wait (s) for a long-read slot before each chunk (taken by graphs of years or other exports for seconds)
+SLOT_WAIT_SECONDS = 60
+SLOT_POLL_SECONDS = 1
 
 
 class ExportError(Exception):
@@ -194,15 +198,32 @@ def export(book, download, curs, sensors, start, end, step, minmax, texts):
     Returns their number."""
     lines = 0
     for chunk_start, chunk_end, offset in csv_export.chunks(start, end, step):
-        chunk = csv_export.chunk_lines(curs, sensors, step, minmax, chunk_start, chunk_end, offset)
+        chunk = read_chunk(curs, sensors, step, minmax, chunk_start, chunk_end, offset, texts)
         if not chunk:
             continue
-        lines += len(chunk)
-        if lines > csv_export.MAX_ROWS:  # more than estimated (e.g. a sensor measured more often lately)
+        if lines + len(chunk) > csv_export.MAX_ROWS:  # more than estimated (a sensor measured more often lately)
+            if lines < csv_export.MAX_ROWS:  # up to the limit, then the last line telling why
+                book.rows(chunk[:csv_export.MAX_ROWS - lines])
+                download.flush()
             raise ExportError(texts("export.truncated", max=csv_export.MAX_ROWS))
+        lines += len(chunk)
         book.rows(chunk)
         download.flush()
     return lines
+
+
+def read_chunk(curs, sensors, step, minmax, chunk_start, chunk_end, offset, texts):
+    """Lines of a chunk (csv_export.chunk_lines()), read holding one of the long-read slots: only while reading,
+    not while the visitor receives them (a visitor reading a few bytes a minute would keep it for hours). Waits
+    SLOT_WAIT_SECONDS at most for one, then ExportError."""
+    deadline = time.monotonic() + SLOT_WAIT_SECONDS
+    while True:
+        with chart.long_read_slot(db_module.get_home(), True) as allowed:
+            if allowed:
+                return csv_export.chunk_lines(curs, sensors, step, minmax, chunk_start, chunk_end, offset)
+        if time.monotonic() > deadline:
+            raise ExportError(texts("errors.busy"))
+        time.sleep(SLOT_POLL_SECONDS)
 
 
 def main():
@@ -222,6 +243,10 @@ def main():
             curs = conn.cursor()
             curs.execute("SET SESSION max_statement_time = %s", (csv_export.MAX_STATEMENT_SECONDS,))
             curs.execute("SET SESSION group_concat_max_len = %s", (csv_export.GROUP_CONCAT_BYTES,))
+            mismatch = csv_export.time_zone_mismatch(curs)
+            if mismatch:  # lines dated hours off: refused (details in the log, the visitor told of a server error)
+                log.error("Exports refused: MariaDB's time zone is not the web server's (%s)", mismatch)
+                raise ExportError(texts("errors.server"))
             known = {sensor["name"]: sensor for sensor in csv_export.read_sensors(curs)}
             unknown = [name for name in names if name not in known]
             if unknown:
@@ -235,29 +260,30 @@ def main():
             rows = csv_export.estimated_rows(start, end, step, list(spans.values()))
             if rows > csv_export.MAX_ROWS:
                 raise ExportError(texts("export.too_many_rows", rows=rows, max=csv_export.MAX_ROWS))
-            # Every export: even a month of all the sensors to the minute keeps the NAS busy for seconds
+            # Every export reads holding a long-read slot (read_chunk()): even a month of all the sensors to the minute
+            # keeps the NAS busy for seconds. All taken: refused at once, with a page rather than a file that waits
             with chart.long_read_slot(db_module.get_home(), True) as allowed:
                 if not allowed:
                     log.warning("%s %d s: busy, long reads already running", names, end - start)
                     raise ExportError(texts("errors.busy"))
-                # All built before the first byte is sent: an error until then gets a page, not a file holding one
-                excel = file_format == "xlsx"
-                separator, decimal = csv_export.dialect(texts, file_format)
-                columns = csv_export.columns(sensors, step, minmax, texts)
-                header = csv_export.header(sensors, step, minmax, texts, separator)
-                name = csv_export.file_name(texts, sensors, first_day, last_day, "xlsx" if excel else "csv")
-                head = ("Content-Type: " + (xlsx.CONTENT_TYPE if excel else "text/csv; charset=utf-8") + "\r\n"
-                        "Content-Disposition: attachment; filename=\"" + name + "\"\r\n"
-                        "Cache-Control: no-store\r\n"
-                        "X-Content-Type-Options: nosniff\r\n\r\n").encode("ascii")
-                written = True
-                download.write(head)
-                book = (xlsx.Book(download, name.split("_")[0], columns, step == csv_export.DAY) if excel
-                        else CsvFile(download, header, separator, decimal))
-                download.flush()
-                lines = export(book, download, curs, sensors, start, end, step, minmax, texts)
-                book.close()
-                download.flush()
+            # All built before the first byte is sent: an error until then gets a page, not a file holding one
+            excel = file_format == "xlsx"
+            separator, decimal = csv_export.dialect(texts, file_format)
+            columns = csv_export.columns(sensors, step, minmax, texts)
+            header = csv_export.header(sensors, step, minmax, texts, separator)
+            name = csv_export.file_name(texts, sensors, first_day, last_day, "xlsx" if excel else "csv")
+            head = ("Content-Type: " + (xlsx.CONTENT_TYPE if excel else "text/csv; charset=utf-8") + "\r\n"
+                    "Content-Disposition: attachment; filename=\"" + name + "\"\r\n"
+                    "Cache-Control: no-store\r\n"
+                    "X-Content-Type-Options: nosniff\r\n\r\n").encode("ascii")
+            written = True
+            download.write(head)
+            book = (xlsx.Book(download, name.split("_")[0], columns, step == csv_export.DAY) if excel
+                    else CsvFile(download, header, separator, decimal))
+            download.flush()
+            lines = export(book, download, curs, sensors, start, end, step, minmax, texts)
+            book.close()
+            download.flush()
         finally:
             conn.close()
         log.info("%s %s to %s by %d s%s%s: %d lines, %d bytes in %.1f s", ",".join(names), first_day, last_day,

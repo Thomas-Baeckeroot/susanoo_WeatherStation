@@ -720,6 +720,9 @@ function dateValue(epoch) {
 // The export page with the sensor and the days of the period shown
 function updateExportLink(end) {
     const link = $("export");
+    if (!link) {  // a graph.html cached from before the export page, with this script: the rest still works
+        return;
+    }
     link.hidden = !state.exportPage || !state.sensor;
     if (!link.hidden) {
         const params = new URLSearchParams({sensor: state.sensor, from: dateValue(end - state.span),

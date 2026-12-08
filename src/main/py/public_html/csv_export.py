@@ -25,8 +25,9 @@ import chart
 MINUTE, HOUR, DAY = 60, 3600, 86400
 # Rows of the file: one per minute (all the measures), per 10 minutes, per hour, per local day
 STEPS = (MINUTE, 600, HOUR, DAY)
-# Excel opens at most 1 048 576 rows: the header and this many lines. Also what the NAS may be asked for at once
-MAX_ROWS = 1048575
+# Excel opens at most 1 048 576 rows: the header, this many lines and a last one telling why a file stops (if it
+# does). Also what the NAS may be asked for at once
+MAX_ROWS = 1048574
 # Days read by a query: a week of minutes is ~10 000 buckets of a sensor (~300 kB of text)
 CHUNK_DAYS = {MINUTE: 7, 600: 30, HOUR: 30, DAY: 30}
 # Longest text of a query (the session's group_concat_max_len; the server's max_allowed_packet, 16 MB by default,
@@ -37,7 +38,8 @@ GROUP_CONCAT_BYTES = 16 * 1024 * 1024
 MAX_STATEMENT_SECONDS = 30
 # Measures needed to find a sensor's usual time between two (its last ones)
 INTERVAL_MEASURES = 11
-DATE_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+# A whole text (fullmatch: "$" also takes a last line break, a file name's header line would be cut), ASCII digits
+DATE_PATTERN = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 # A cell that a spreadsheet would run as a formula (a label from the database, possibly from a remote station)
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
@@ -123,7 +125,7 @@ def estimated_rows(start, end, step, spans):
 
 def local_midnight(text, days_after=0):
     """Epoch of the local midnight starting the date "YYYY-MM-DD" (`days_after` days later), None if invalid."""
-    match = DATE_PATTERN.match(text or "")
+    match = DATE_PATTERN.fullmatch(text or "")
     if not match:
         return None
     try:
@@ -131,6 +133,20 @@ def local_midnight(text, days_after=0):
         return int(time.mktime(day.timetuple()))
     except (ValueError, OverflowError):
         return None
+
+
+def time_zone_mismatch(curs):
+    """None when MariaDB's local times are the web server's, else what differs. The lines' dates and times are
+    written by MariaDB (FROM_UNIXTIME(): its session's time zone), the days cut with the web server's UTC offsets
+    (chunks()): both must be the station's, MariaDB on the same host with time_zone SYSTEM (the NAS, the Pis). A
+    MariaDB in UTC (e.g. a Docker container) would date the lines 1 or 2 hours off. Noon of 1 January and 1 July:
+    winter and summer times."""
+    year = time.localtime().tm_year
+    noons = [int(time.mktime((year, month, 1, 12, 0, 0, 0, 0, -1))) for month in (1, 7)]
+    curs.execute("SELECT FROM_UNIXTIME(%s), FROM_UNIXTIME(%s)", tuple(noons))
+    theirs = [str(value) for value in curs.fetchone()]
+    ours = [time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(noon)) for noon in noons]
+    return None if theirs == ours else "MariaDB %s, web server %s" % (theirs, ours)
 
 
 def local_date(epoch):
