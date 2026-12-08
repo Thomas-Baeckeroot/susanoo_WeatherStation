@@ -70,11 +70,12 @@
             const last = Math.min(end, Math.max(...sensors.map((box) => midnight(box.dataset.last, 1))));
             const rows = Math.max(0, Math.ceil((last - first) / 1000 / finest));
             // About 18 characters for the date, 6 a value and 1 a separator; a sensor measured less often than the
-            // lines leaves most of its cells empty (every 15 min: 1 line in 15 to the minute)
+            // lines leaves most of its cells empty (every 15 min: 1 line in 15 to the minute). One column even with
+            // the min and max: directions, running totals (data-single)
             let columns = 1;
             let width = 18;
             sensors.forEach((box, index) => {
-                const count = minmax.checked && !minmax.disabled && !box.dataset.direction ? 3 : 1;
+                const count = minmax.checked && !minmax.disabled && !box.dataset.single ? 3 : 1;
                 columns += count;
                 width += count * (1 + 6 * finest / intervals[index]);
             });

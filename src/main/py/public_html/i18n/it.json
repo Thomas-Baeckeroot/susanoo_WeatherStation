@@ -150,6 +150,7 @@
     "column_average": "{sensor} media",
     "column_min": "{sensor} min",
     "column_max": "{sensor} max",
+    "column_total": "{sensor} cumulato",
     "file_name": "meteo",
     "interrupted": "Esportazione incompleta: il server non è riuscito a leggere il resto del periodo. Riprova, o scegli un periodo più breve.",
     "truncated": "Esportazione incompleta: più di {max} righe, il massimo che Excel apre. Scegli un periodo più breve o le medie.",

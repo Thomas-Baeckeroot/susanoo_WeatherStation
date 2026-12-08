@@ -65,7 +65,8 @@ def sensor_html(sensor, span, checked, now, texts):
     return ('<label class="sensor"><input type="checkbox" name="sensor" value="' + escape_html(sensor["name"]) + '"' +
             (" checked" if checked else "") + ' data-interval="' + str(interval) + '" data-first="' +
             csv_export.local_date(first) + '" data-last="' + csv_export.local_date(last) + '"' +
-            (' data-direction="1"' if sensor["direction"] else "") + '> ' +
+            # One column even with the min and max (csv_export.value_columns()): for the size of the file
+            (' data-single="1"' if sensor["direction"] or sensor["cumulative"] else "") + '> ' +
             escape_html(name) + ' <span class="since">' + escape_html(period) + '</span></label>')
 
 

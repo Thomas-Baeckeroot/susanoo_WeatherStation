@@ -2,8 +2,9 @@
 """
 Measures of several sensors written as a CSV file (export.csv.py), and what the export page (export.html.py) needs to
 choose them. One row per minute ("every measure": the collector measures once a minute), 10 minutes, hour or local
-day, in time order; one column per sensor, or three (average, minimum, maximum); times in the station's local time
-(the web server's, on the database's host), as Excel reads them: "2026-12-07 23:34".
+day, in time order; one column per sensor, or three (average, minimum, maximum); a running total (e.g. the rain since
+midnight) as its value at the end of each period: a day's total; times in the station's local time (the web
+server's, on the database's host), as Excel reads them: "2026-12-07 23:34".
 
 Speed on the NAS (an old ARM; pymysql, written in Python, reads ~10 000 rows a second): each query reads one sensor
 over a chunk of days and returns all its buckets as one text (GROUP_CONCAT), their lines already written by
@@ -57,15 +58,18 @@ def optional_rows(curs, sql, params=()):
 
 def read_sensors(curs):
     """The sensors that are measured (not the cameras), by priority: [{"name", "label", "unit", "decimals",
-    "priority", "direction", "group"}]. Those not on the home page (low priority) too: they are recorded."""
-    curs.execute("SELECT name, priority, sensor_label, unit, decimals FROM sensors"
+    "priority", "direction", "cumulative", "group"}]. Those not on the home page (low priority) too: they are
+    recorded. "cumulative" (sensors.cumulative, of the first schema): a running total, reset at midnight, e.g. the
+    rain since midnight of a Davis station."""
+    curs.execute("SELECT name, priority, sensor_label, unit, decimals, cumulative FROM sensors"
                  " WHERE unit IS NULL OR unit <> 'picture' ORDER BY priority DESC")
     sensors = []
-    for name, priority, label, unit, decimals in curs.fetchall():
+    for name, priority, label, unit, decimals, cumulative in curs.fetchall():
         name = name.decode("ascii") if isinstance(name, bytes) else name
         sensors.append({"name": name, "label": label or name, "unit": unit or "", "priority": priority or 0,
                         # Negative in the database (rounded to tens...): written as whole numbers
-                        "decimals": 2 if decimals is None else max(0, min(int(decimals), 6))})
+                        "decimals": 2 if decimals is None else max(0, min(int(decimals), 6)),
+                        "cumulative": bool(cumulative)})
     # Settings of migrations 005 (directions, averaged as vectors) and 008 (groups of the home page)
     directions = {decoded(row[0]) for row in
                   optional_rows(curs, "SELECT name FROM sensors WHERE graph_kind = %s", (chart.DIRECTION,))}
@@ -73,6 +77,7 @@ def read_sensors(curs):
               optional_rows(curs, "SELECT name, home_group FROM sensors WHERE home_group IS NOT NULL")}
     for sensor in sensors:
         sensor["direction"] = sensor["name"] in directions
+        sensor["cumulative"] = sensor["cumulative"] and not sensor["direction"]  # a direction: averaged as vectors
         sensor["group"] = groups.get(sensor["name"])
     return sensors
 
@@ -153,8 +158,9 @@ def chunks(start, end, step):
 
 def value_columns(sensor, step, minmax):
     """Columns of a sensor: its average (the measure itself to the minute), and with `minmax` its minimum and
-    maximum. Neither to the minute (a measure) nor for directions (the minimum and maximum of angles mean nothing)."""
-    return 3 if minmax and step != MINUTE and not sensor["direction"] else 1
+    maximum. Neither to the minute (a measure), nor for directions (the minimum and maximum of angles mean nothing),
+    nor for running totals (one value: the total at the end of the period)."""
+    return 3 if minmax and step != MINUTE and not sensor["direction"] and not sensor["cumulative"] else 1
 
 
 def bucket_sql(sensor, step, minmax, offset, with_key=True):
@@ -172,6 +178,11 @@ def bucket_sql(sensor, step, minmax, offset, with_key=True):
         # The direction of the mean of the unit vectors (as chart.py), in [0, 360) once rounded
         values = ["MOD(ROUND(MOD(DEGREES(ATAN2(AVG(SIN(RADIANS(measure))), AVG(COS(RADIANS(measure))))) + 360, 360), "
                   + average + "), 360)"]
+    elif sensor["cumulative"]:
+        # A running total (the rain since midnight): its value at the end of the bucket, the largest; a local day's
+        # is the day's total (the WeatherLink cloud's record of midnight is the new day's: 0). The average of a
+        # total means nothing (the rain of an afternoon: a third of it for the day)
+        values = ["ROUND(MAX(measure), " + str(decimals) + ")"]
     else:
         values = ["ROUND(AVG(measure), " + average + ")"]
         if value_columns(sensor, step, minmax) == 3:
@@ -253,6 +264,8 @@ def header(sensors, step, minmax, texts, separator):
         if value_columns(sensor, step, minmax) == 3:
             columns += [texts("export.column_average", sensor=name), texts("export.column_min", sensor=name),
                         texts("export.column_max", sensor=name)]
+        elif sensor["cumulative"] and step != MINUTE:  # the total at the end of the period, not an average
+            columns.append(texts("export.column_total", sensor=name))
         else:
             columns.append(name)
     return separator.join(cell(column) for column in columns)

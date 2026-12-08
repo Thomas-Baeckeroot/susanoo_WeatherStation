@@ -150,6 +150,7 @@
     "column_average": "{sensor} media",
     "column_min": "{sensor} mín",
     "column_max": "{sensor} máx",
+    "column_total": "{sensor} acumulado",
     "file_name": "meteo",
     "interrupted": "Exportación incompleta: el servidor no pudo leer el resto del periodo. Inténtelo de nuevo o elija un periodo más corto.",
     "truncated": "Exportación incompleta: más de {max} filas, el máximo que abre Excel. Elija un periodo más corto o medias.",

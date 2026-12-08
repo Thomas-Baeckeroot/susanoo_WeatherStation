@@ -63,11 +63,14 @@ def midnight(year, month, day):
     return int(time.mktime((year, month, day, 0, 0, 0, 0, 0, -1)))
 
 
-# name, priority, label, unit, decimals
-SENSORS = [(b"temp_ext", 90, "Température", "°C", 1), (b"dv_temp", 89, 'Température "Davis"; dehors', "°C", 1),
-           (b"dv_wdir", 66, "Direction du vent", "°", 0), (b"cpu", 16, "=CPU", "°C", 1),
-           (b"old", 5, "<b>Ancien</b>", "cm", None), (b"nodata", 4, "Sans mesure", "", 1)]
-GROUPS = [(b"temp_ext", "outdoor"), (b"dv_temp", "outdoor"), (b"dv_wdir", "wind"), (b"cpu", "technical")]
+# name, priority, label, unit, decimals, cumulative
+SENSORS = [(b"temp_ext", 90, "Température", "°C", 1, 0), (b"dv_temp", 89, 'Température "Davis"; dehors', "°C", 1, 0),
+           (b"dv_wdir", 66, "Direction du vent", "°", 0, 0),
+           (b"dv_rain", 65, "Pluie depuis minuit", "mm", 1, 1),
+           (b"cpu", 16, "=CPU", "°C", 1, 0), (b"old", 5, "<b>Ancien</b>", "cm", None, 0),
+           (b"nodata", 4, "Sans mesure", "", 1, 0)]
+GROUPS = [(b"temp_ext", "outdoor"), (b"dv_temp", "outdoor"), (b"dv_wdir", "wind"), (b"dv_rain", "rain"),
+          (b"cpu", "technical")]
 
 
 def measures_of(name, start, end):
@@ -77,10 +80,14 @@ def measures_of(name, start, end):
                 if epoch >= start]
     if name == "cpu":
         return [(epoch, 41.0) for epoch in range(start - start % 60, end, 60) if epoch >= start]
-    if name in ("dv_temp", "dv_wdir"):
+    if name in ("dv_temp", "dv_wdir", "dv_rain"):
         epochs = [epoch for epoch in range(start - start % 900, end, 900) if epoch >= start]
         if name == "dv_temp":
             return [(epoch, 2.5) for epoch in epochs]
+        if name == "dv_rain":  # the rain since midnight: 0.2 mm every 15 min from 06:00 to 12:00 (local), 4.8 mm a day
+            minutes = [time.localtime(epoch).tm_hour * 60 + time.localtime(epoch).tm_min for epoch in epochs]
+            return [(epoch, round(0.2 * (max(0, min(minute, 720) - 360) // 15), 1))
+                    for epoch, minute in zip(epochs, minutes)]
         return [(epoch, 350.0 if epoch // 900 % 2 else 10.0) for epoch in epochs]  # around the north
     return []
 
@@ -110,10 +117,10 @@ class FakeCursor:
         elif sql.startswith("SELECT sensor, MIN(epochtimestamp), MAX(epochtimestamp)"):
             now = FakeCursor.now
             self.rows = [(b"temp_ext", now - 400 * DAY, now - 60), (b"dv_temp", now - 2 * DAY, now - 900),
-                         (b"dv_wdir", now - 2 * DAY, now - 900), (b"cpu", now - 400 * DAY, now - 60),
-                         (b"old", 1600000000, 1650000000)]
+                         (b"dv_wdir", now - 2 * DAY, now - 900), (b"dv_rain", now - 2 * DAY, now - 900),
+                         (b"cpu", now - 400 * DAY, now - 60), (b"old", 1600000000, 1650000000)]
         elif sql.startswith("SELECT epochtimestamp FROM raw_measures"):
-            interval = {"dv_temp": 900, "dv_wdir": 900, "old": 3600}.get(params[0], 60)
+            interval = {"dv_temp": 900, "dv_wdir": 900, "dv_rain": 900, "old": 3600}.get(params[0], 60)
             self.rows = [(FakeCursor.now - 60 - index * interval,) for index in range(11)]
         elif sql.startswith("SELECT GROUP_CONCAT"):
             buckets = [s for s in self.log if s[0].startswith("SELECT GROUP_CONCAT")]
@@ -129,7 +136,8 @@ class FakeCursor:
         step = DAY if daily else int(re.search(r"GROUP BY epochtimestamp DIV (\d+)", sql).group(1))
         with_key = re.search(r"CONCAT_WS\(';', (MIN\(epochtimestamp\) DIV|DATE\(FROM_UNIXTIME\(MIN\(epochtimestamp"
                              r"\)\)\), DATE)", sql) is not None
-        decimals = [int(d) for d in re.findall(r"ROUND\((?:AVG|MIN|MAX)\(measure\), (\d+)\)", sql)]
+        aggregates = re.findall(r"ROUND\((AVG|MIN|MAX)\(measure\), (\d+)\)", sql)  # in the order of the columns
+        decimals = [int(d) for _, d in aggregates]
         direction = "ATAN2" in sql
         if direction:
             decimals = [int(re.search(r"360\), (\d+)\), 360\)", sql).group(1))]
@@ -145,7 +153,8 @@ class FakeCursor:
                 east = sum(math.sin(math.radians(v)) for v in values) / len(values)
                 columns = [round(math.degrees(math.atan2(east, north)) % 360, decimals[0]) % 360]
             else:
-                columns = [sum(values) / len(values), min(values), max(values)][:len(decimals)]
+                functions = {"AVG": lambda measures: sum(measures) / len(measures), "MIN": min, "MAX": max}
+                columns = [functions[function](values) for function, _ in aggregates]
             label = key if daily else time.strftime("%Y-%m-%d %H:%M", time.localtime(int(key) * step))
             fields = ([key] if with_key else []) + [label] + ["%.*f" % (d, v) for d, v in zip(decimals, columns)]
             lines.append(";".join(fields))
@@ -212,7 +221,7 @@ class CsvExportTest(unittest.TestCase):
         self.assertEqual(0, csv_export.estimated_rows(0, DAY, 60, []))
 
     def test_queries(self):
-        sensor = {"name": "temp_ext", "decimals": 1, "direction": False}
+        sensor = {"name": "temp_ext", "decimals": 1, "direction": False, "cumulative": False}
         sql = csv_export.bucket_sql(sensor, 60, True, 0)
         sql % ("'temp_ext'", 0, 60)  # as pymysql formats it: a lone '%' would fail
         self.assertIn("GROUP BY epochtimestamp DIV 60", sql)
@@ -229,10 +238,17 @@ class CsvExportTest(unittest.TestCase):
         sql = csv_export.bucket_sql(dict(sensor, direction=True), 600, True, 0)
         self.assertIn("ATAN2(AVG(SIN(RADIANS(measure))), AVG(COS(RADIANS(measure))))", sql)
         self.assertNotIn("MIN(measure)", sql)  # the min and max of angles mean nothing
+        # A running total (the rain since midnight): its value at the end of the bucket, with its decimals
+        for step in (600, 3600, DAY):
+            sql = csv_export.bucket_sql(dict(sensor, cumulative=True), step, True, 3600)
+            self.assertIn("ROUND(MAX(measure), 1)", sql)
+            self.assertNotIn("AVG(measure)", sql)
+            self.assertNotIn("MIN(measure)", sql)
 
     def test_lines_of_several_sensors_merged(self):
-        sensors = [{"name": "a", "decimals": 1, "direction": False}, {"name": "b", "decimals": 1, "direction": False},
-                   {"name": "c", "decimals": 0, "direction": True}]
+        sensors = [{"name": "a", "decimals": 1, "direction": False, "cumulative": False},
+                   {"name": "b", "decimals": 1, "direction": False, "cumulative": False},
+                   {"name": "c", "decimals": 0, "direction": True, "cumulative": False}]
         texts = {"a": "29900001;2026-12-07 00:01;3.1;3.0;3.2\n29900000;2026-12-07 00:00;3.0;3.0;3.0",
                  "b": "29900002;2026-12-07 00:02;2.5;2.5;2.5\n29900000;2026-12-07 00:00;2.4;2.4;2.4", "c": None}
 
@@ -251,15 +267,18 @@ class CsvExportTest(unittest.TestCase):
         self.assertEqual("2026-12-07 00:00,3.0,,2.5", csv_export.localised(["2026-12-07 00:00;3.0;;2.5"], ",", "."))
 
     def test_header(self):
-        sensors = [{"label": 'Température "Davis"; dehors', "unit": "°C", "direction": False},
-                   {"label": "Direction", "unit": "°", "direction": True},
-                   {"label": "=1+1", "unit": "", "direction": False}]  # a formula: written as a text
+        sensors = [{"label": 'Température "Davis"; dehors', "unit": "°C", "direction": False, "cumulative": False},
+                   {"label": "Direction", "unit": "°", "direction": True, "cumulative": False},
+                   {"label": "Pluie depuis minuit", "unit": "mm", "direction": False, "cumulative": True},
+                   {"label": "=1+1", "unit": "", "direction": False, "cumulative": False}]  # a formula: as a text
         texts = i18n.Texts("fr")
         self.assertEqual('Date;"Température ""Davis""; dehors (°C) moyenne";'
                          '"Température ""Davis""; dehors (°C) min";"Température ""Davis""; dehors (°C) max";'
-                         'Direction (°);\'=1+1 moyenne;\'=1+1 min;\'=1+1 max',
+                         'Direction (°);Pluie depuis minuit (mm) cumul;\'=1+1 moyenne;\'=1+1 min;\'=1+1 max',
                          csv_export.header(sensors, 3600, True, texts, ";"))
-        self.assertEqual('Date;"Température ""Davis""; dehors (°C)";Direction (°);\'=1+1',
+        self.assertEqual('Date;"Température ""Davis""; dehors (°C)";Direction (°);Pluie depuis minuit (mm) cumul;'
+                         '\'=1+1', csv_export.header(sensors, DAY, False, texts, ";"))
+        self.assertEqual('Date;"Température ""Davis""; dehors (°C)";Direction (°);Pluie depuis minuit (mm);\'=1+1',
                          csv_export.header(sensors, 60, True, texts, ";"))  # to the minute: the measures
 
     def test_dialect_and_file_name(self):
@@ -390,6 +409,24 @@ class ExportScriptsTest(unittest.TestCase):
         self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(3000) + "&to=" + today, output=output)
         self.assertTrue(output.getvalue().startswith(b"Content-Type: text/csv"))
 
+    def test_running_total(self):
+        # The rain since midnight: each period's value is the total at its end (the largest), a day's is the day's
+        # rain; one column, even with the min and max (which a total does not have)
+        first, last = self.days_ago(2), self.days_ago(1)
+        _, body = self.run_script("export.csv", "sensor=temp_ext,dv_rain&from=" + first + "&to=" + last +
+                                  "&step=86400&minmax=1")
+        lines = body.decode("utf-8-sig").split("\r\n")
+        self.assertEqual("Date;Température (°C) moyenne;Température (°C) min;Température (°C) max;"
+                         "Pluie depuis minuit (mm) cumul", lines[0])
+        self.assertEqual([first + ";3,45;3,0;3,9;4,8", last + ";3,45;3,0;3,9;4,8", ""], lines[1:])
+        _, body = self.run_script("export.csv", "sensor=dv_rain&from=" + first + "&to=" + first + "&step=3600")
+        lines = body.decode("utf-8-sig").split("\r\n")
+        self.assertEqual("Date;Pluie depuis minuit (mm) cumul", lines[0])
+        self.assertIn(first + " 05:00;0,0", lines)
+        self.assertIn(first + " 07:00;1,4", lines)  # at 07:45: 0.8 mm at 07:00, then 0.2 mm every 15 min
+        self.assertIn(first + " 12:00;4,8", lines)
+        self.assertIn(first + " 23:00;4,8", lines)
+
     def test_link_without_dates(self):
         # A link kept as a bookmark: without "from", from the first measure of the sensors (dv_temp and dv_wdir:
         # 2 days ago); without "to", up to today. All their measures, always up to date
@@ -512,13 +549,17 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertIn("<h1>Exporter les données</h1>", page)
         self.assertIn('<form id="export" action="export.csv" method="get">', page)
         # The sensors with measures, in the home page's groups (named in the page's language), all chosen
-        self.assertEqual(["temp_ext", "dv_temp", "dv_wdir", "cpu", "old"],
+        self.assertEqual(["temp_ext", "dv_temp", "dv_wdir", "dv_rain", "cpu", "old"],
                          re.findall(r'name="sensor" value="([^"]+)"', page))
-        self.assertEqual(5, page.count('name="sensor" value="'))
-        self.assertEqual(5, len(re.findall(r'name="sensor" value="[^"]+" checked', page)))
-        self.assertEqual(["Extérieur", "Vent", "Technique", "Capteurs"], re.findall(r"<h2>([^<]+)</h2>", page))
+        self.assertEqual(6, page.count('name="sensor" value="'))
+        self.assertEqual(6, len(re.findall(r'name="sensor" value="[^"]+" checked', page)))
+        self.assertEqual(["Extérieur", "Vent", "Pluie", "Technique", "Capteurs"],
+                         re.findall(r"<h2>([^<]+)</h2>", page))
+        # One column even with the min and max (the size of the file): directions, running totals
         self.assertIn('data-interval="900" data-first="' + self.days_ago(2) + '" data-last="' + self.days_ago(0) +
-                      '" data-direction="1"> Direction du vent (°) <span class="since">depuis le ', page)
+                      '" data-single="1"> Direction du vent (°) <span class="since">depuis le ', page)
+        self.assertIn('data-single="1"> Pluie depuis minuit (mm) <span', page)
+        self.assertEqual(2, page.count('data-single="1"'))
         # Its reads stop after the export's longest query (anyone may load the page)
         self.assertEqual([(csv_export.MAX_STATEMENT_SECONDS,)],
                          [params for sql, params in self.queries if sql.startswith("SET SESSION")])
@@ -601,14 +642,20 @@ class MariaDBExportTest(unittest.TestCase):
             raise unittest.SkipTest("the server's time zone is %s, not Europe/Paris" % zone)
         curs.execute("SET SESSION group_concat_max_len = %s", (csv_export.GROUP_CONCAT_BYTES,))
         curs.executemany("INSERT INTO sensors (name, priority, sensor_label, decimals, cumulative, unit, consolidated,"
-                         " sensor_type, graph_kind) VALUES (%s, %s, %s, %s, false, %s, '900', 'test', %s)",
-                         [("temp", 90, "Température", 1, "°C", None), ("wdir", 66, "Vent", 0, "°", "direction"),
-                          ("cam", 0, "Caméra", 0, "picture", None)])
+                         " sensor_type, graph_kind) VALUES (%s, %s, %s, %s, %s, %s, '900', 'test', %s)",
+                         [("temp", 90, "Température", 1, False, "°C", None),
+                          ("wdir", 66, "Vent", 0, False, "°", "direction"),
+                          ("rain", 65, "Pluie depuis minuit", 1, True, "mm", None),
+                          ("cam", 0, "Caméra", 0, False, "picture", None)])
         rows = []
         # 24 and 25 October 2026: every 10 min (the clocks go back at 03:00 on the 25th: a day of 25 hours)
         for epoch in range(midnight(2026, 10, 24), midnight(2026, 10, 26), 600):
             rows.append((epoch, round(10 + (epoch - midnight(2026, 10, 24)) / 3600.0 / 10, 1), "temp"))
             rows.append((epoch, 350.0 if epoch // 600 % 2 else 20.0, "wdir"))  # around the north
+            # The rain since midnight: 0.2 mm every 10 min from 06:00 to 12:00 (local), 7.2 mm a day
+            local = time.localtime(epoch)
+            rows.append((epoch, round(0.2 * (max(0, min(local.tm_hour * 60 + local.tm_min, 720) - 360) // 10), 1),
+                         "rain"))
         rows.append((midnight(2026, 10, 24) + 30, 30.0, "temp"))  # a second measure in the first minute
         rows.append((midnight(2026, 10, 24) + 1500, None, "temp"))  # a NULL measure: no shift of the columns
         curs.executemany("INSERT INTO raw_measures (epochtimestamp, measure, sensor) VALUES (%s, %s, %s)", rows)
@@ -632,8 +679,9 @@ class MariaDBExportTest(unittest.TestCase):
 
     def test_sensors_and_spans(self):
         sensors = self.sensors()
-        self.assertEqual(["temp", "wdir"], list(sensors))  # not the camera
+        self.assertEqual(["temp", "wdir", "rain"], list(sensors))  # not the camera
         self.assertEqual((True, 0), (sensors["wdir"]["direction"], sensors["wdir"]["decimals"]))
+        self.assertEqual([False, False, True], [sensor["cumulative"] for sensor in sensors.values()])
         spans = csv_export.read_spans(self.curs, {"temp", "wdir"})
         self.assertEqual((midnight(2026, 10, 24), midnight(2026, 10, 26) - 600, 600), spans["wdir"])
 
@@ -655,6 +703,20 @@ class MariaDBExportTest(unittest.TestCase):
         self.assertEqual("5.0", direction)  # 20° and 350°: 5°, not 185° (the average of the degrees)
         self.assertEqual(["2026-10-24;11.32;10.0;30.0"], self.lines(["temp"], DAY, True, midnight(2026, 10, 24),
                                                                     midnight(2026, 10, 25)))
+
+    def test_running_total(self):
+        # The rain since midnight: the day's rain for a day (also the 25 hours of the 25th), the total at the end of
+        # each hour; one column even with the min and max
+        self.assertEqual(["2026-10-24;7.2", "2026-10-25;7.2"],
+                         self.lines(["rain"], DAY, True, midnight(2026, 10, 24), midnight(2026, 10, 26)))
+        lines = self.lines(["rain"], 3600, True, midnight(2026, 10, 25), midnight(2026, 10, 26))
+        self.assertEqual(25, len(lines))
+        self.assertEqual(["2026-10-25 02:00;0.0", "2026-10-25 02:00;0.0"], lines[2:4])  # twice
+        self.assertIn("2026-10-25 06:00;1.0", lines)  # at 06:50
+        self.assertIn("2026-10-25 11:00;7.0", lines)
+        self.assertEqual("2026-10-25 23:00;7.2", lines[-1])
+        self.assertEqual(["2026-10-24;11.32;7.2"],  # with another sensor: its average, then the total
+                         self.lines(["temp", "rain"], DAY, False, midnight(2026, 10, 24), midnight(2026, 10, 25)))
 
     def test_hourly_buckets(self):
         lines = self.lines(["temp"], 3600, True, midnight(2026, 10, 25), midnight(2026, 10, 26))

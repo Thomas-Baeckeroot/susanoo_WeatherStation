@@ -150,6 +150,7 @@
     "column_average": "{sensor} औसत",
     "column_min": "{sensor} न्यूनतम",
     "column_max": "{sensor} अधिकतम",
+    "column_total": "{sensor} कुल",
     "file_name": "weather",
     "interrupted": "निर्यात अधूरा: सर्वर अवधि का शेष भाग नहीं पढ़ सका। फिर से कोशिश करें, या छोटी अवधि चुनें।",
     "truncated": "निर्यात अधूरा: {max} से अधिक पंक्तियाँ, जितनी Excel अधिकतम खोलता है। छोटी अवधि या औसत चुनें।",
