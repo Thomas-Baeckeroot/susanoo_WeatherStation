@@ -1,39 +1,50 @@
-# Weather station with Raspberry Pi
+# Susanoo weather station
 
-Webserver hosting a weather station, built on top of a Raspberry Pi (eventually a 0) with weather sensors.
-- data history
-- consulting data through web interface
-- webcam optional
+A self-hosted weather station: Raspberry Pis (possibly a Pi Zero) with weather sensors and cameras, and a web site showing their values, graphs and pictures:
+- the history of all the measures (a value per minute for each sensor);
+- a home page of tiles (latest value and a 24 h graph) in groups, that each visitor may reorder, fold or hide in their own browser;
+- interactive graphs (periods, zoom, values under the cursor);
+- the latest pictures of the cameras;
+- an export of the measures as an Excel or CSV file;
+- pages in 9 languages.
+
+*Susanoo* (スサノオ) is the Shinto god of storms.
 
 ![WebServer capture](images/webserver-simple.jpg)
 
 # Installation
 
-With a raspian (simple 'Raspbian * Lite' ok):
-1. login to console
-2. (launch command line "sudo apt install git" of course...) 
-3. clone this repository with "git clone https://github.com/Thomas-Baeckeroot/meteo.git"
-4. launch "meteo/install.sh" as that user (not with sudo: it uses sudo itself) and follow the instructions...
+With Raspberry Pi OS Lite (formerly Raspbian; the stations run Raspbian 10 "buster", the automatic tests run on Debian 13 "trixie"):
+1. log in to a console;
+2. install git: `sudo apt install git`;
+3. clone this repository into `~/meteo`, where the scripts expect it: `git clone https://github.com/Thomas-Baeckeroot/susanoo_WeatherStation.git ~/meteo`;
+4. run `~/meteo/install.sh` as that user (not with sudo: it uses sudo itself) and follow the instructions.
+
+After each `git pull`: `bin/db_migrate.sh` (changes of the database), `bin/create_server_pages.sh "${HOME}" web` (new pages), and a restart of the web server when `src/main/py/server3.py` changed.
 
 # Technical details
 
-Sensor reading is written in **Python 3**, it is triggered every minute with simple **cron**.
-Webserver is **Python 3**, without third-party library for the graphs: SVG thumbnails drawn by the server,
+Sensor reading is written in **Python 3**, triggered every minute by **cron**.
+The web server is **Python 3**, without third-party library for the graphs: SVG thumbnails drawn by the server,
 interactive graph page (periods, zoom, values under the cursor) drawn in the browser.
-Data are stored in **MariaDB** database.
+Data is stored in a **MariaDB** database: [its tables](docs/database.md).
 
 ![Temperature graph](images/graph.png)
 
-Configuration with multiple Raspberrys Pis are possible, a "master" copying data from a slave,
-making possible presentation of data from a distant Pi 0 for example, on another Pi 4.
-As much as possible, things have been kept simple so that it is possible to install webserver on a NAS
-(Synology DSxxx, etc...), getting values and picture from remote Raspberrys:
+Several Raspberry Pis can work together: a "master" copies the measures and pictures of the others,
+e.g. to show the data of a remote Pi Zero on a Pi 4.
+As much as possible, things have been kept simple so that the master can also be a NAS
+(Synology DSxxx, etc.), getting values and pictures from remote Raspberry Pis:
 
 ![WebServer 'advanced'](images/webserver-master.jpg)
 
+A Davis station whose console gives no local access (e.g. the WeatherLink Console 6313) can also be read
+from the WeatherLink cloud (example: `bin/db_weatherlink_sensors_example.sql`).
+
 # GPIO pins used for my personal configuration...
 
-Configuration is either in ~/.config/susanoo_WeatherStation.conf or in table *sensors" of database.
+Configuration is in `~/.config/susanoo_WeatherStation.conf` (section `[GPIO]`: watchdog LED, shutdown button),
+in the scripts (constants at their top) or in table *sensors* of the database: each station may differ.
 
 |                     |                         |     |     |                         |                   |
 |--------------------:| -----------------------:|:---:|:---:|:----------------------- |:------------------|
@@ -44,7 +55,7 @@ Configuration is either in ~/.config/susanoo_WeatherStation.conf or in table *se
 |                     |                    GND  | ` 9`| `10`|**GPIO 15** / UART > RXD |                   |
 |                     |              **GPIO 17**| `11`| `12`|**GPIO 18** / PCM > CLK  | Mvt detector (in) |
 |                     |              **GPIO 27**| `13`| `14`|  GND                    |                   |
-|(distance sensor-out)|              **GPIO 22**| `15`| `16`|**GPIO 23**              |(distance sensor-in)|
+|                     |              **GPIO 22**| `15`| `16`|**GPIO 23**              |                   |
 |                     |                   3.3V  | `17`| `18`|**GPIO 24**              |                   |
 |                     | MOSI < SPI / **GPIO 10**| `19`| `20`|  GND                    |                   |
 |                     | MISO < SPI /  **GPIO 9**| `21`| `22`|**GPIO 25**              | Watchdog LED - green blink (out)   |
@@ -53,11 +64,14 @@ Configuration is either in ~/.config/susanoo_WeatherStation.conf or in table *se
 |                     |                   ID SD | `27`| `28`|  ID SC                  |                   |
 |                     |               **GPIO 5**| `29`| `30`|  GND                    |                   |
 |         relay (out) |               **GPIO 6**| `31`| `32`|**GPIO 12**              | btn (in)          |
-|         relay (out) |              **GPIO 13**| `33`| `34`|  GND                    |                   |
-| CPU fan relay (out) |   FS < PCM / **GPIO 19**| `35`| `36`|**GPIO 16**              | btn (in)          |
-|         relay (out) |              **GPIO 26**| `37`| `38`|**GPIO 20** / PCM > DIN  | btn (in)          |
+| relay (out) / distance sensor echo (in) |              **GPIO 13**| `33`| `34`|  GND                    |                   |
+| CPU fan relay (out) / distance sensor trigger (out) |   FS < PCM / **GPIO 19**| `35`| `36`|**GPIO 16**              | btn (in)          |
+|  IR lights relay (out) |              **GPIO 26**| `37`| `38`|**GPIO 20** / PCM > DIN  | btn (in)          |
 |                     |                    GND  | `39`| `40`|**GPIO 21** / PCM > DOUT | Shutdown btn (in) |
 
 
-note:  
-Database must be improved as it tends to consume CPU overtime.
+The distance sensor (HC-SR04, level of the rainwater tank) is read by `hc_sr04_lib_test.py`.
+
+# Licence
+
+GNU General Public License v3: see [LICENSE](LICENSE).
