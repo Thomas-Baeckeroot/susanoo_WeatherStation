@@ -434,9 +434,9 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertIn("Erreur du serveur", body.decode("utf-8"))
 
     def test_download_stalled(self):
-        # The visitor's browser stops reading (download paused): given up after STALL_SECONDS without progress,
-        # which frees the long-read slot. In the server, the script writes to the visitor's socket without a buffer
-        # (PYTHONUNBUFFERED): a write sends only a part of the lines once the socket is full
+        # The visitor's browser stops reading (download paused): given up (here after 2 s: a write that sent a part
+        # of the lines returns it after STALL_SECONDS, the next one fails after it), which frees the long-read slot.
+        # In the server, the script writes to the visitor's socket without a buffer (PYTHONUNBUFFERED)
         query = "sensor=temp_ext&from=" + self.days_ago(6) + "&to=" + self.days_ago(0)
         whole = io.BytesIO()
         self.run_script("export.csv", query, output=whole)

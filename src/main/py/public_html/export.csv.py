@@ -11,7 +11,7 @@ ANSI), ";" between the columns and a decimal comma where the decimal mark is a c
 and a decimal point.
 
 Written as it is read (a year of minutes is ~12 MB): the browser shows the download at once, and a visitor who
-cancels it stops the reading (the next write fails), as a download without progress for STALL_SECONDS (paused).
+cancels it stops the reading (the next write fails), as a download without progress for 1 to 2 minutes (paused).
 Each export takes one of the slots of the graphs' long reads (chart.long_read_slot(): the NAS's disks are the index
 page's too); at most csv_export.MAX_ROWS lines (what Excel opens). An error before the first line: a page with the
 message (CGI scripts of http.server cannot set the HTTP status); after it: a last line starting with "#".
@@ -40,10 +40,12 @@ log = logging.getLogger("export.csv")
 
 # The NAS's CPU is the index page's too: this process (its merging of the sensors' columns) gives way to them
 NICENESS = 10
-# A download without progress for this long (paused, or a visitor gone without closing the connection) is given up.
-# Else its export would keep a long-read slot, this process and its database connection until the visitor reads
-# again: server3.py makes the connection blocking, without time limit, for the CGI scripts
-STALL_SECONDS = 120
+# Longest wait (s) of a write for room in the visitor's connection. A download without progress (paused, or a visitor
+# gone without closing the connection) is given up after once or twice this: a write that sent a part of its bytes
+# returns it after this wait, the next one fails after it. Else its export would keep a long-read slot, this process
+# and its database connection until the visitor reads again (server3.py makes the connection blocking, without time
+# limit, for the CGI scripts). A visitor who reads, however slowly, frees room within seconds
+STALL_SECONDS = 60
 # The visitor is gone: download cancelled, connection lost or timed out, no progress for STALL_SECONDS
 VISITOR_GONE = (BrokenPipeError, ConnectionResetError, TimeoutError, BlockingIOError)
 
@@ -77,9 +79,9 @@ def parse_request(parameters, texts, now):
 
 
 def limit_stalls(out):
-    """Writes to the visitor's connection (the socket behind `out`) give up after STALL_SECONDS without progress: a
-    write then returns the part sent, or nothing (see send()). SO_SNDTIMEO, set through a copy of the file
-    descriptor: an option of the socket itself. Nothing for a stream that is not a socket (the tests')."""
+    """A write to the visitor's connection (the socket behind `out`) waits at most STALL_SECONDS for room: it then
+    returns the part sent, or nothing (see send()). SO_SNDTIMEO, set through a copy of the file descriptor: an
+    option of the socket itself. Nothing for a stream that is not a socket (the tests')."""
     try:
         connection = socket.socket(fileno=os.dup(out.fileno()))
     except (AttributeError, ValueError, OSError):
@@ -96,8 +98,8 @@ def limit_stalls(out):
 
 
 def send(out, data):
-    """Writes all of `data` (bytes) to `out`; BlockingIOError after STALL_SECONDS without progress. In the server,
-    `out` has no buffer (PYTHONUNBUFFERED, set by its start script): a write may send only a part, or None."""
+    """Writes all of `data` (bytes) to `out`; BlockingIOError once a write could send nothing in STALL_SECONDS. In
+    the server, `out` has no buffer (PYTHONUNBUFFERED, set by its start script): a write may send only a part."""
     view = memoryview(data)
     while view:
         count = out.write(view)
