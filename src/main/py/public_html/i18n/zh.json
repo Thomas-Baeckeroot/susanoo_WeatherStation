@@ -35,7 +35,8 @@
     "refresh": "刷新",
     "customise": "自定义",
     "database_error": "读取数据库出错：数值不可用。",
-    "export": "导出"
+    "export": "导出",
+    "source_code": "源代码（GitHub）"
   },
   "customise": {
     "customise": "自定义",

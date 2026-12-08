@@ -35,7 +35,8 @@
     "refresh": "Atualizar",
     "customise": "Personalizar",
     "database_error": "Erro ao ler a base de dados: valores indisponíveis.",
-    "export": "Exportar"
+    "export": "Exportar",
+    "source_code": "Código-fonte no GitHub"
   },
   "customise": {
     "customise": "Personalizar",

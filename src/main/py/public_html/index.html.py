@@ -360,7 +360,9 @@ def main():
           '<div class="edit-bar" id="edit-bar"></div>\n' +
           # The error itself only in the log: it may name the database account and host
           ('<div class="error">' + escape_html(texts("home.database_error")) + '</div>\n' if error else "") +
-          '<main id="blocks">' + body + '</main>\n</div>\n'
+          '<main id="blocks">' + body + '</main>\n'
+          '<footer class="source"><a href="' + SOURCE_CODE + '">' + escape_html(texts("home.source_code")) +
+          '</a></footer>\n</div>\n'
           '<script>\nwindow.susanooTexts = ' + i18n.script_json(page_texts) + ';\n</script>\n'
           '<script>\n' + page_file("html/home.js") + '\n</script>\n</body>\n</html>')
     log.info("Terminated generating index.html")
@@ -371,6 +373,8 @@ def main():
 GRAPH_PAGE_AVAILABLE = os.path.exists("html/graph.html") and os.path.exists("measures.json")
 # Likewise the export page: no link until it is there
 EXPORT_PAGE_AVAILABLE = os.path.exists("export.html") and os.path.exists("export.csv")
+# This software's repository, linked at the bottom of the page for the visitors who wonder how it is made
+SOURCE_CODE = "https://github.com/Thomas-Baeckeroot/susanoo_WeatherStation"
 
 if __name__ == "__main__":
     main()

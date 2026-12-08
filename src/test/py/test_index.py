@@ -222,6 +222,11 @@ class IndexTest(unittest.TestCase):
             open(os.path.join(self.root, name), "w").close()
         self.assertIn('<a class="button" href="export.html">⬇ Exporter</a>', self.page())
 
+    def test_link_to_the_source_code(self):
+        # At the bottom, after the blocks (html/home.js moves them within #blocks only)
+        self.assertIn('</main>\n<footer class="source"><a href="https://github.com/Thomas-Baeckeroot/'
+                      'susanoo_WeatherStation">Code source sur GitHub</a></footer>\n</div>', self.page())
+
     def test_without_graph_page_tiles_link_to_the_large_svg(self):
         os.remove(os.path.join(self.root, "measures.json"))
         self.assertIn('href="graph.svg?sensor=temp_ext&amp;maxepoch=' + str(NOW - 60) + '&amp;width=980"',
@@ -244,6 +249,7 @@ class IndexTest(unittest.TestCase):
         self.assertIn('<span class="value">NNW (337°)</span>', self.tile(page, "wind_dir"))
         self.assertIn("no recent measure", self.tile(page, "pressure"))
         self.assertIn('>Customise</button>', page)
+        self.assertIn('>Source code on GitHub</a></footer>', page)
         self.assertEqual("Customise", self.page_texts(page)["customise"]["customise"])
 
     def test_title_and_language_of_the_site(self):

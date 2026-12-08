@@ -35,7 +35,8 @@
     "refresh": "更新",
     "customise": "カスタマイズ",
     "database_error": "データベースの読み込みエラー：値を表示できません。",
-    "export": "エクスポート"
+    "export": "エクスポート",
+    "source_code": "ソースコード（GitHub）"
   },
   "customise": {
     "customise": "カスタマイズ",

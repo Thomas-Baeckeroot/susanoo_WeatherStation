@@ -35,7 +35,8 @@
     "refresh": "रीफ़्रेश करें",
     "customise": "अनुकूलित करें",
     "database_error": "डेटाबेस पढ़ने में त्रुटि: मान उपलब्ध नहीं हैं।",
-    "export": "निर्यात"
+    "export": "निर्यात",
+    "source_code": "GitHub पर स्रोत कोड"
   },
   "customise": {
     "customise": "अनुकूलित करें",

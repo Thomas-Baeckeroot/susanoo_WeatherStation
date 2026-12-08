@@ -353,3 +353,13 @@ img.loading {
 [hidden] {
     display: none !important;
 }
+/* The link to the source code, at the bottom: small, for the curious (the page's text colour: readable on its
+   background) */
+.source {
+    margin-top: 28px;
+    text-align: center;
+    font-size: 0.8em;
+}
+.source a {
+    color: inherit;
+}

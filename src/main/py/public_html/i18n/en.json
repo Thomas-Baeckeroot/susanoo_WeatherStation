@@ -35,7 +35,8 @@
     "refresh": "Refresh",
     "customise": "Customise",
     "database_error": "Error reading the database: values unavailable.",
-    "export": "Export"
+    "export": "Export",
+    "source_code": "Source code on GitHub"
   },
   "customise": {
     "customise": "Customise",

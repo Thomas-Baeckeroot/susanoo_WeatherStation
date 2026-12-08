@@ -35,7 +35,8 @@
     "refresh": "Aggiorna",
     "customise": "Personalizza",
     "database_error": "Errore di lettura del database: valori non disponibili.",
-    "export": "Esporta"
+    "export": "Esporta",
+    "source_code": "Codice sorgente su GitHub"
   },
   "customise": {
     "customise": "Personalizza",
