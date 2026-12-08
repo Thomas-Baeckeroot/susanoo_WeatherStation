@@ -152,6 +152,7 @@
     "column_max": "{sensor} 最大",
     "file_name": "weather",
     "interrupted": "导出不完整：服务器无法读取该时段的其余部分。请重试，或选择更短的时段。",
+    "truncated": "导出不完整：超过 {max} 行，即 Excel 能打开的最大行数。请选择更短的时段或平均值。",
     "back": "返回"
   },
   "errors": {

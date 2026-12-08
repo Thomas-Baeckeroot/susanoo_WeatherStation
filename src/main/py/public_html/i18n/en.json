@@ -152,6 +152,7 @@
     "column_max": "{sensor} max",
     "file_name": "weather",
     "interrupted": "Export incomplete: the server could not read the rest of the period. Try again, or choose a shorter period.",
+    "truncated": "Export incomplete: more than {max} rows, the most Excel opens. Choose a shorter period or averages.",
     "back": "Back"
   },
   "errors": {

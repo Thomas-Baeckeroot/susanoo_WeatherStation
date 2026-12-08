@@ -152,6 +152,7 @@
     "column_max": "{sensor} Max",
     "file_name": "wetter",
     "interrupted": "Export unvollständig: Der Server konnte den Rest des Zeitraums nicht lesen. Erneut versuchen oder einen kürzeren Zeitraum wählen.",
+    "truncated": "Export unvollständig: mehr als {max} Zeilen, das Maximum, das Excel öffnet. Einen kürzeren Zeitraum oder Mittelwerte wählen.",
     "back": "Zurück"
   },
   "errors": {

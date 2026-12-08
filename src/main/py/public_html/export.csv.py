@@ -3,9 +3,11 @@
 
 """
 Measures of chosen sensors as a CSV file, downloaded from the export page (export.html.py):
-    export.csv?sensor=temp_ext&sensor=pressure&from=2026-11-01&to=2026-11-30[&step=60|600|3600|86400][&minmax=1]
+    export.csv?sensor=temp_ext&sensor=pressure[&from=2026-11-01][&to=2026-11-30][&step=60|600|3600|86400][&minmax=1]
 One line per minute (default: every measure), 10 minutes, hour or local day of [from, to] (local dates, both
-included), one column per sensor (three with minmax: average, minimum, maximum), see csv_export.py. Written for the
+included; without "to": up to today, without "from": from the first measure of the sensors, so that a link kept as
+a bookmark downloads all their measures, always up to date), one column per sensor (three with minmax: average,
+minimum, maximum), see csv_export.py. Written for the
 spreadsheets of the page's language (visitor's or site's, i18n.py): UTF-8 with a BOM (else Excel reads it as
 ANSI), ";" between the columns and a decimal comma where the decimal mark is a comma (French, German...), else ","
 and a decimal point.
@@ -55,7 +57,8 @@ class ExportError(Exception):
 
 
 def parse_request(parameters, texts, now):
-    """(sensor names, first day, last day, start, end, step, minmax) of the request; ExportError if invalid."""
+    """(sensor names, first day, last day, step, minmax) of the request; ExportError if invalid. Days "YYYY-MM-DD":
+    the last one today without "to", the first one None without "from" (the first measure: see main())."""
     names = []
     for value in parameters.get("sensor", []):
         for name in value.split(","):
@@ -63,19 +66,25 @@ def parse_request(parameters, texts, now):
                 names.append(name)
     if not names:
         raise ExportError(texts("export.no_sensor"))
-    first_day = parameters.get("from", [""])[0]
-    last_day = parameters.get("to", [""])[0]
-    start = csv_export.local_midnight(first_day)
-    end = csv_export.local_midnight(last_day, days_after=1)
-    if start is None or end is None or not 0 <= start < end or end > now + 2 * csv_export.DAY:
-        raise ExportError(texts("export.bad_period"))
+    first_day = parameters.get("from", [None])[0]
+    last_day = parameters.get("to", [csv_export.local_date(now)])[0]
+    period(first_day or last_day, last_day, texts, now)  # checked before reading the database
     try:
         step = int(parameters.get("step", [csv_export.MINUTE])[0])
     except ValueError:
         step = None
     step = step if step in csv_export.STEPS else csv_export.MINUTE
     minmax = parameters.get("minmax", [""])[0] in ("1", "on", "true")
-    return names, first_day, last_day, start, end, step, minmax
+    return names, first_day, last_day, step, minmax
+
+
+def period(first_day, last_day, texts, now):
+    """(start, end) epochs of the local days [first_day, last_day]; ExportError if invalid."""
+    start = csv_export.local_midnight(first_day)
+    end = csv_export.local_midnight(last_day, days_after=1)
+    if start is None or end is None or not 0 <= start < end or end > now + 2 * csv_export.DAY:
+        raise ExportError(texts("export.bad_period"))
+    return start, end
 
 
 def limit_stalls(out):
@@ -133,7 +142,7 @@ def export(out, curs, sensors, start, end, step, minmax, texts):
             continue
         lines += len(chunk)
         if lines > csv_export.MAX_ROWS:  # more than estimated (e.g. a sensor measured more often lately)
-            raise ExportError(texts("export.too_many_rows", rows=lines, max=csv_export.MAX_ROWS))
+            raise ExportError(texts("export.truncated", max=csv_export.MAX_ROWS))
         data = (csv_export.localised(chunk, separator, decimal) + "\r\n").encode("utf-8")
         send(out, data)
         size += len(data)
@@ -149,7 +158,7 @@ def main():
     limit_stalls(out)
     written = False  # the file's headers are sent: an error can only be told in the file
     try:
-        names, first_day, last_day, start, end, step, minmax = parse_request(parameters, texts, now)
+        names, first_day, last_day, step, minmax = parse_request(parameters, texts, now)
         conn = db_module.get_conn()
         try:
             curs = conn.cursor()
@@ -161,6 +170,10 @@ def main():
                 raise ExportError(texts("errors.unknown_sensor", name=", ".join(unknown)))
             sensors = [known[name] for name in names]
             spans = csv_export.read_spans(curs, set(names))
+            if first_day is None:  # from the first measure of the sensors (none: the last day only, empty)
+                firsts = [csv_export.local_date(first) for first, _, _ in spans.values()]
+                first_day = min(firsts + [last_day])
+            start, end = period(first_day, last_day, texts, now)
             rows = csv_export.estimated_rows(start, end, step, list(spans.values()))
             if rows > csv_export.MAX_ROWS:
                 raise ExportError(texts("export.too_many_rows", rows=rows, max=csv_export.MAX_ROWS))
@@ -201,7 +214,9 @@ def main():
             message = texts("errors.too_long") if timeout else texts("errors.server")
         try:
             if written:
-                send(out, ("# " + texts("export.interrupted") + " (" + message + ")\r\n").encode("utf-8"))
+                # A file cut at the lines Excel opens says so; any other error: the reading could not go on
+                line = message if isinstance(error, ExportError) else texts("export.interrupted") + " (" + message + ")"
+                send(out, ("# " + line + "\r\n").encode("utf-8"))
             else:
                 error_page(texts, message)
         except VISITOR_GONE:

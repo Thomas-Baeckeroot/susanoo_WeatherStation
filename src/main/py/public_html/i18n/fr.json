@@ -152,6 +152,7 @@
     "column_max": "{sensor} max",
     "file_name": "meteo",
     "interrupted": "Export incomplet : le serveur n'a pas pu lire la suite de la période. Réessayez, ou choisissez une période plus courte.",
+    "truncated": "Export incomplet : plus de {max} lignes, le maximum qu'Excel ouvre. Choisissez une période plus courte ou des moyennes.",
     "back": "Retour"
   },
   "errors": {

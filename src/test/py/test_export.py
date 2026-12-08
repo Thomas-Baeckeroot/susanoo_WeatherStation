@@ -375,7 +375,8 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertIn("Choisissez au moins un capteur.", self.error_page("from=" + today + "&to=" + today))
         self.assertIn("Capteur inconnu : nope, cam&#x27;",
                       self.error_page("sensor=temp_ext,nope&sensor=cam'&from=" + today + "&to=" + today))
-        for period in ("from=2026-12-02&to=2026-12-01", "from=2026-02-30&to=2026-03-01", "to=" + today,
+        for period in ("from=2026-12-02&to=2026-12-01", "from=2026-02-30&to=2026-03-01", "to=2026-02-30",
+                       "from=" + self.days_ago(-1),  # after today, the default end
                        "from=" + today + "&to=" + self.days_ago(-5)):  # far in the future: nothing to read
             with self.subTest(period):
                 self.assertIn("Période invalide", self.error_page("sensor=temp_ext&" + period))
@@ -388,6 +389,35 @@ class ExportScriptsTest(unittest.TestCase):
         output = CancelledDownload()
         self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(3000) + "&to=" + today, output=output)
         self.assertTrue(output.getvalue().startswith(b"Content-Type: text/csv"))
+
+    def test_link_without_dates(self):
+        # A link kept as a bookmark: without "from", from the first measure of the sensors (dv_temp and dv_wdir:
+        # 2 days ago); without "to", up to today. All their measures, always up to date
+        first, today = self.days_ago(2), self.days_ago(0)
+        head, body = self.run_script("export.csv", "sensor=dv_temp,dv_wdir")
+        self.assertIn('filename="meteo_' + first + "_" + today + '.csv"', head)
+        lines = body.decode("utf-8-sig").split("\r\n")
+        self.assertTrue(lines[1].startswith(first + " 00:00;"), lines[1])
+        self.assertTrue(lines[-2].startswith(today + " "), lines[-2])
+        head, _ = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(1))
+        self.assertIn('filename="meteo_temp_ext_' + self.days_ago(1) + "_" + today + '.csv"', head)
+        head, _ = self.run_script("export.csv", "sensor=dv_temp&to=" + self.days_ago(1))
+        self.assertIn('filename="meteo_dv_temp_' + first + "_" + self.days_ago(1) + '.csv"', head)
+        # Up to a day before its first measure: that day only
+        head, _ = self.run_script("export.csv", "sensor=dv_temp&to=" + self.days_ago(10))
+        self.assertIn('filename="meteo_dv_temp_' + self.days_ago(10) + "_" + self.days_ago(10) + '.csv"', head)
+
+    def test_file_cut_at_the_lines_excel_opens(self):
+        # More lines than estimated (e.g. a sensor measured more often in the past): the file stops before
+        # Excel's limit, its last line telling why and what to choose instead
+        with mock.patch.object(csv_export, "MAX_ROWS", 1000), mock.patch.object(csv_export, "estimated_rows",
+                                                                               return_value=0):
+            head, body = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(1) + "&to=" +
+                                         self.days_ago(0))
+        self.assertIn("text/csv", head)
+        lines = body.decode("utf-8-sig").split("\r\n")
+        self.assertEqual("# Export incomplet : plus de 1000 lignes, le maximum qu'Excel ouvre. Choisissez une "
+                         "période plus courte ou des moyennes.", lines[-2])
 
     def test_long_exports_limited(self):
         folder = os.path.join(self.home, ".cache", "measures-json-slots")
