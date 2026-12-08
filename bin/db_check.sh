@@ -9,7 +9,9 @@
 #                            duplicates, the average of different ones (their rows written to a file first)
 # Exit code: 0 nothing to report (after --fix: nothing left), 1 problems found (left), 2 usage or database error.
 # Reads the whole raw_measures table twice: about 5 minutes each on the NAS for 20 million measures. The collector
-# and the web pages keep working meanwhile (reads without locks, changes in small transactions).
+# and the web pages keep working meanwhile (reads without locks, changes in small transactions); on a slow server
+# (the NAS: 64 MB of InnoDB cache, a hard disk), PAUSE=<seconds> between the transactions of --fix leaves it
+# responsive, e.g. PAUSE=2 bin/db_check.sh --fix
 
 usage() {
     echo "Usage: $0 [--fix]"
@@ -38,6 +40,7 @@ fi
 # Measures merged per transaction (seconds measured twice or more): short transactions, the collector's inserts
 # never wait long
 BATCH="${BATCH:-10000}"
+PAUSE="${PAUSE:-0}"
 # A work table of --fix (the seconds to merge), dropped at the end; the credentials file of db_config.sh too
 WORK_TABLE=db_check_duplicates
 cleanup() {
@@ -188,6 +191,7 @@ if [ "${fix}" = true ] && [ "${seconds}" != 0 ]; then
             echo "  $(date '+%T') ${done_seconds} / ${last_id} seconds ($(( $(date +%s) - started )) s)"
         fi
         first=$((end + 1))
+        [ "${PAUSE}" != 0 ] && [ "${first}" -le "${last_id}" ] && sleep "${PAUSE}"
     done
     echo "  ${extra} measures removed, ${different} seconds now with the average of their values"
 fi

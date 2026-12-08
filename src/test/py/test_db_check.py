@@ -203,7 +203,7 @@ class DbCheckTest(unittest.TestCase):
 
     def test_fix_keeps_one_measure_per_sensor_and_second(self):
         self.duplicates()
-        result = self.run_script("db_check.sh", "--fix", BATCH="2")  # several transactions
+        result = self.run_script("db_check.sh", "--fix", BATCH="2", PAUSE="0.1")  # several transactions, paused
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("4 measures removed, 1 seconds now with the average of their values", result.stdout)
         self.assertIn("no problem left", result.stdout)
