@@ -184,7 +184,7 @@ if [ "${fix}" = true ] && [ "${seconds}" != 0 ]; then
                 FROM ${WORK_TABLE} WHERE id BETWEEN ${first} AND ${end};
             COMMIT;" || { echo "  stopped after $((first - 1)) of ${last_id} seconds (re-run to go on)" >&2; exit 2; }
         done_seconds=$((end < last_id ? end : last_id))
-        if [ $((done_seconds % (BATCH * 20))) = 0 ] || [ "${done_seconds}" = "${last_id}" ]; then
+        if [ $((done_seconds % (BATCH * 10))) = 0 ] || [ "${done_seconds}" = "${last_id}" ]; then
             echo "  $(date '+%T') ${done_seconds} / ${last_id} seconds ($(( $(date +%s) - started )) s)"
         fi
         first=$((end + 1))
