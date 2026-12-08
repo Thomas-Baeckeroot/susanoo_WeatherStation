@@ -28,10 +28,11 @@ jobs:
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      - name: Install Python
+      # The MariaDB client: bin/db_check.sh and bin/db_migrate.sh, run by test_db_check.py
+      - name: Install Python and the MariaDB client
         run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends python3 python3-pymysql
+          apt-get install -y -qq --no-install-recommends python3 python3-pymysql mariadb-client
           python3 --version
       - uses: actions/checkout@v5
       # Not as root: http.server runs the CGI scripts as 'nobody' when started by root, and they could then not
