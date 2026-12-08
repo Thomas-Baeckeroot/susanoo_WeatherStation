@@ -11,6 +11,7 @@ mariadb:10.11' (10.3 for the Raspberry Pis):
 import configparser
 import contextlib
 import datetime
+import faulthandler
 import fcntl
 import glob
 import importlib.util
@@ -20,11 +21,13 @@ import math
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 
 PUBLIC_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "main", "py", "public_html")
 REPOSITORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
@@ -156,9 +159,10 @@ class FakeCursor:
 
 
 class CancelledDownload(io.BytesIO):
-    """The output of a CGI script whose visitor leaves after `writes` writes (e.g. the headers and the header line)."""
+    """The output of a CGI script whose visitor leaves after `writes` writes (1: the headers and the header line,
+    written at once)."""
 
-    def __init__(self, writes=2):
+    def __init__(self, writes=1):
         super().__init__()
         self.left = writes
 
@@ -300,11 +304,14 @@ class ExportScriptsTest(unittest.TestCase):
         FakeCursor.failing_after = None
         shutil.rmtree(self.home, ignore_errors=True)
 
-    def run_script(self, name, query, output=None):
-        """(headers, body) of a CGI script, both bytes; `output`: the binary stream the script writes to."""
+    def run_script(self, name, query, output=None, **settings):
+        """(headers, body) of a CGI script, both bytes; `output`: the binary stream the script writes to; `settings`:
+        constants of the script changed for the test."""
         spec = importlib.util.spec_from_file_location(name.replace(".", "_"), os.path.join(PUBLIC_HTML, name + ".py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        for setting, value in settings.items():
+            setattr(module, setting, value)
         os.environ["QUERY_STRING"] = query
         raw = output or io.BytesIO()
         stdout = io.TextIOWrapper(raw, encoding="utf-8", newline="")
@@ -336,7 +343,7 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertEqual("", lines[-1])  # a line break after the last line
         # One query per sensor and chunk; the session's limits set first
         sessions = [params for sql, params in self.queries if sql.startswith("SET SESSION")]
-        self.assertEqual([(30,), (csv_export.GROUP_CONCAT_BYTES,)], sessions)
+        self.assertEqual([(csv_export.MAX_STATEMENT_SECONDS,), (csv_export.GROUP_CONCAT_BYTES,)], sessions)
         self.assertEqual(3, len([sql for sql, _ in self.queries if sql.startswith("SELECT GROUP_CONCAT")]))
 
     def test_csv_file_in_english(self):
@@ -415,6 +422,50 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertNotIn("db.example", body.decode("utf-8"))  # the error's details in the log only
         self.assertIn("db.example", "\n".join(logs.output))
 
+    def test_error_before_the_first_line(self):
+        # All built before the first byte is sent: an error until then gets a page, not a file holding one
+        with mock.patch.object(csv_export, "header", side_effect=KeyError("export.column_min")), \
+                self.assertLogs("export.csv", "ERROR"):
+            head, body = self.run_script("export.csv", "sensor=temp_ext&from=" + self.days_ago(1) + "&to=" +
+                                         self.days_ago(0))
+        self.assertIn("Content-Type: text/html; charset=utf-8", head)
+        self.assertNotIn("text/csv", head)
+        self.assertNotIn(b"Content-Type", body)
+        self.assertIn("Erreur du serveur", body.decode("utf-8"))
+
+    def test_download_stalled(self):
+        # The visitor's browser stops reading (download paused): given up after STALL_SECONDS without progress,
+        # which frees the long-read slot. In the server, the script writes to the visitor's socket without a buffer
+        # (PYTHONUNBUFFERED): a write sends only a part of the lines once the socket is full
+        query = "sensor=temp_ext&from=" + self.days_ago(6) + "&to=" + self.days_ago(0)
+        whole = io.BytesIO()
+        self.run_script("export.csv", query, output=whole)
+        visitor, server = socket.socketpair()
+        self.addCleanup(visitor.close)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)  # full after a few hundred lines
+        visitor.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        output = os.fdopen(server.detach(), "wb", buffering=0)
+        faulthandler.dump_traceback_later(60, exit=True)  # a write blocked for ever: the tests stop, with the stacks
+        started = time.monotonic()
+        try:
+            with self.assertLogs("export.csv", "INFO") as logs:
+                self.run_script("export.csv", query, output=output, STALL_SECONDS=1)
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+            output.close()
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertIn("left by the client", "\n".join(logs.output))
+        self.assertIn("BlockingIOError", "\n".join(logs.output))
+        received = b"".join(iter(lambda: visitor.recv(65536), b""))
+        self.assertIn(b"\r\n\xef\xbb\xbfDate;", received)
+        self.assertTrue(whole.getvalue().startswith(received))  # the start of the file: no line lost by the parts
+        self.assertLess(len(received), len(whole.getvalue()))
+        self.assertNotIn(b"\r\n# ", received)
+        # Both slots free again
+        for slot in range(2):
+            with open(os.path.join(self.home, ".cache", "measures-json-slots", "%d.lock" % slot), "w") as lock_file:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_download_cancelled(self):
         # The headers and the header line written, then the visitor leaves: the reading stops after its first chunk
         output = CancelledDownload()
@@ -438,6 +489,9 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertEqual(["Extérieur", "Vent", "Technique", "Capteurs"], re.findall(r"<h2>([^<]+)</h2>", page))
         self.assertIn('data-interval="900" data-first="' + self.days_ago(2) + '" data-last="' + self.days_ago(0) +
                       '" data-direction="1"> Direction du vent (°) <span class="since">depuis le ', page)
+        # Its reads stop after the export's longest query (anyone may load the page)
+        self.assertEqual([(csv_export.MAX_STATEMENT_SECONDS,)],
+                         [params for sql, params in self.queries if sql.startswith("SET SESSION")])
         self.assertIn("&lt;b&gt;Ancien&lt;/b&gt; (cm) <span class=\"since\">du 13/09/2020 au 15/04/2022</span>", page)
         # From 30 days ago to today, between the first measure of all and today
         self.assertIn('name="from" value="' + self.days_ago(29) + '" min="' + csv_export.local_date(1600000000) +
@@ -464,6 +518,16 @@ class ExportScriptsTest(unittest.TestCase):
         self.assertIn('<option value="3600" selected>', page)
         self.assertIn('name="minmax" value="1" checked', page)
         self.assertIn("Columns are separated by “,” and the decimal mark is “.”", page)
+        # Days the date inputs would refuse (the browser would not send the form): from the first measure (the
+        # oldest sensor's, 2020-09-13) to the station's today (a visitor in a time zone ahead of it)
+        _, body = self.run_script("export.html", "sensor=old&from=2019-06-01&to=" + self.days_ago(-1))
+        page = body.decode("utf-8")
+        self.assertIn('name="from" value="2020-09-13" min="2020-09-13" max="' + self.days_ago(0) + '"', page)
+        self.assertIn('name="to" value="' + self.days_ago(0) + '" min="2020-09-13"', page)
+        _, body = self.run_script("export.html", "sensor=old&from=2019-06-01&to=2019-06-30")  # all before it
+        page = body.decode("utf-8")
+        self.assertIn('name="from" value="2020-09-13"', page)
+        self.assertIn('name="to" value="2020-09-13"', page)
 
     def test_export_page_without_database(self):
         def broken(host=None):

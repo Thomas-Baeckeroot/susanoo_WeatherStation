@@ -11,16 +11,18 @@ ANSI), ";" between the columns and a decimal comma where the decimal mark is a c
 and a decimal point.
 
 Written as it is read (a year of minutes is ~12 MB): the browser shows the download at once, and a visitor who
-cancels it stops the reading (the next write fails). Each export takes one of the slots of the graphs' long reads
-(chart.long_read_slot(): the NAS's disks are the index page's too); at most csv_export.MAX_ROWS lines (what Excel
-opens). An error
-before the first line: a page with the message (CGI scripts of http.server cannot set the HTTP status); after it:
-a last line starting with "#".
+cancels it stops the reading (the next write fails), as a download without progress for STALL_SECONDS (paused).
+Each export takes one of the slots of the graphs' long reads (chart.long_read_slot(): the NAS's disks are the index
+page's too); at most csv_export.MAX_ROWS lines (what Excel opens). An error before the first line: a page with the
+message (CGI scripts of http.server cannot set the HTTP status); after it: a last line starting with "#".
 """
 
+import errno
 from html import escape as escape_html
 import logging
 import os
+import socket
+import struct
 import sys
 import time
 import urllib.parse
@@ -36,10 +38,14 @@ logging.basicConfig(
     format='%(asctime)s %(levelname)-8.8s%(name)-14s (%(process)5d) %(message)s')
 log = logging.getLogger("export.csv")
 
-# Longest query (s): one sensor over a chunk of days (a week of minutes: below a second on the NAS)
-MAX_STATEMENT_SECONDS = 30
 # The NAS's CPU is the index page's too: this process (its merging of the sensors' columns) gives way to them
 NICENESS = 10
+# A download without progress for this long (paused, or a visitor gone without closing the connection) is given up.
+# Else its export would keep a long-read slot, this process and its database connection until the visitor reads
+# again: server3.py makes the connection blocking, without time limit, for the CGI scripts
+STALL_SECONDS = 120
+# The visitor is gone: download cancelled, connection lost or timed out, no progress for STALL_SECONDS
+VISITOR_GONE = (BrokenPipeError, ConnectionResetError, TimeoutError, BlockingIOError)
 
 
 class ExportError(Exception):
@@ -70,6 +76,37 @@ def parse_request(parameters, texts, now):
     return names, first_day, last_day, start, end, step, minmax
 
 
+def limit_stalls(out):
+    """Writes to the visitor's connection (the socket behind `out`) give up after STALL_SECONDS without progress: a
+    write then returns the part sent, or nothing (see send()). SO_SNDTIMEO, set through a copy of the file
+    descriptor: an option of the socket itself. Nothing for a stream that is not a socket (the tests')."""
+    try:
+        connection = socket.socket(fileno=os.dup(out.fileno()))
+    except (AttributeError, ValueError, OSError):
+        return
+    with connection:
+        # struct timeval: two longs, or two 64-bit integers on a 32-bit system with 64-bit times
+        for layout in ("ll", "qq"):
+            try:
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack(layout, STALL_SECONDS, 0))
+                return
+            except OSError:
+                pass
+    log.warning("Downloads without time limit: SO_SNDTIMEO refused")
+
+
+def send(out, data):
+    """Writes all of `data` (bytes) to `out`; BlockingIOError after STALL_SECONDS without progress. In the server,
+    `out` has no buffer (PYTHONUNBUFFERED, set by its start script): a write may send only a part, or None."""
+    view = memoryview(data)
+    while view:
+        count = out.write(view)
+        if count is None:
+            raise BlockingIOError(errno.EAGAIN, "No progress for %d s" % STALL_SECONDS)
+        view = view[count:]
+    out.flush()
+
+
 def error_page(texts, message):
     """A page with the message (instead of a file) and a link back to the choices, kept by the browser."""
     out = sys.stdout
@@ -96,8 +133,7 @@ def export(out, curs, sensors, start, end, step, minmax, texts):
         if lines > csv_export.MAX_ROWS:  # more than estimated (e.g. a sensor measured more often lately)
             raise ExportError(texts("export.too_many_rows", rows=lines, max=csv_export.MAX_ROWS))
         data = (csv_export.localised(chunk, separator, decimal) + "\r\n").encode("utf-8")
-        out.write(data)
-        out.flush()
+        send(out, data)
         size += len(data)
     return lines, size
 
@@ -108,13 +144,14 @@ def main():
     texts = i18n.for_request(db_module.get_config)
     parameters = urllib.parse.parse_qs(os.environ.get("QUERY_STRING", ""))
     out = getattr(sys.stdout, "buffer", None) or sys.stdout
+    limit_stalls(out)
     written = False  # the file's headers are sent: an error can only be told in the file
     try:
         names, first_day, last_day, start, end, step, minmax = parse_request(parameters, texts, now)
         conn = db_module.get_conn()
         try:
             curs = conn.cursor()
-            curs.execute("SET SESSION max_statement_time = %s", (MAX_STATEMENT_SECONDS,))
+            curs.execute("SET SESSION max_statement_time = %s", (csv_export.MAX_STATEMENT_SECONDS,))
             curs.execute("SET SESSION group_concat_max_len = %s", (csv_export.GROUP_CONCAT_BYTES,))
             known = {sensor["name"]: sensor for sensor in csv_export.read_sensors(curs)}
             unknown = [name for name in names if name not in known]
@@ -131,23 +168,24 @@ def main():
                     log.warning("%s %d s: busy, long reads already running", names, end - start)
                     raise ExportError(texts("errors.busy"))
                 separator, _ = csv_export.dialect(texts)
-                out.write(("Content-Type: text/csv; charset=utf-8\r\n"
-                           "Content-Disposition: attachment; filename=\"" +
-                           csv_export.file_name(texts, sensors, first_day, last_day) + "\"\r\n"
-                           "Cache-Control: no-store\r\n"
-                           "X-Content-Type-Options: nosniff\r\n\r\n").encode("ascii"))
+                # All built before the first byte is sent: an error until then gets a page, not a file holding one
+                head = ("Content-Type: text/csv; charset=utf-8\r\n"
+                        "Content-Disposition: attachment; filename=\"" +
+                        csv_export.file_name(texts, sensors, first_day, last_day) + "\"\r\n"
+                        "Cache-Control: no-store\r\n"
+                        "X-Content-Type-Options: nosniff\r\n\r\n").encode("ascii")
                 # The BOM: Excel reads the file as UTF-8 (else as ANSI: accents garbled)
-                out.write(("\ufeff" + csv_export.header(sensors, step, minmax, texts, separator) + "\r\n")
-                          .encode("utf-8"))
-                out.flush()
+                first_line = ("\ufeff" + csv_export.header(sensors, step, minmax, texts, separator) + "\r\n"
+                              ).encode("utf-8")
                 written = True
+                send(out, head + first_line)
                 lines, size = export(out, curs, sensors, start, end, step, minmax, texts)
         finally:
             conn.close()
         log.info("%s %s to %s by %d s%s: %d lines, %d bytes in %.1f s", ",".join(names), first_day, last_day, step,
                  " with min and max" if minmax else "", lines, size, time.monotonic() - started)
-    except (BrokenPipeError, ConnectionResetError) as error:
-        # The visitor cancelled the download (or lost the connection): nothing to tell, nobody to tell it to
+    except VISITOR_GONE as error:
+        # The visitor cancelled the download, lost the connection or let it stall: nothing to tell, nobody to tell it to
         log.info("Export of %r left by the client after %.1f s: %r", parameters, time.monotonic() - started, error)
     except Exception as error:
         if isinstance(error, ExportError):
@@ -161,11 +199,10 @@ def main():
             message = texts("errors.too_long") if timeout else texts("errors.server")
         try:
             if written:
-                out.write(("# " + texts("export.interrupted") + " (" + message + ")\r\n").encode("utf-8"))
-                out.flush()
+                send(out, ("# " + texts("export.interrupted") + " (" + message + ")\r\n").encode("utf-8"))
             else:
                 error_page(texts, message)
-        except (BrokenPipeError, ConnectionResetError):
+        except VISITOR_GONE:
             pass
 
 

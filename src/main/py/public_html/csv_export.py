@@ -31,6 +31,9 @@ CHUNK_DAYS = {MINUTE: 7, 600: 30, HOUR: 30, DAY: 30}
 # Longest text of a query (the session's group_concat_max_len; the server's max_allowed_packet, 16 MB by default,
 # caps it too): a chunk's is below 1 MB
 GROUP_CONCAT_BYTES = 16 * 1024 * 1024
+# Longest query (s) of the page and of the file, which anyone may ask for: one sensor over a chunk of days (a week of
+# minutes: below a second on the NAS), the first and last measures of the sensors (~0.5 s with migration 003's index)
+MAX_STATEMENT_SECONDS = 30
 # Measures needed to find a sensor's usual time between two (its last ones)
 INTERVAL_MEASURES = 11
 DATE_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")

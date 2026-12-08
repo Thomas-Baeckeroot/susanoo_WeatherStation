@@ -116,6 +116,10 @@
             const today = midnight(PAGE.today);
             from.value = dateText(new Date(today.getFullYear(), today.getMonth(),
                 today.getDate() - Number(button.dataset.days) + 1));
+            // Not before the first measure: the browser would refuse to send the form (the input's min)
+            if (from.value < from.min) {
+                from.value = from.min;
+            }
             to.value = PAGE.today;
         }
         update();

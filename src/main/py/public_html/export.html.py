@@ -95,6 +95,11 @@ def form_html(sensors, spans, parameters, now, texts):
     first_day = first_day if csv_export.local_midnight(first_day) is not None else default_from
     last_day = last_day if csv_export.local_midnight(last_day) is not None else today
     earliest = csv_export.local_date(min(first for first, _, _ in spans.values())) if spans else today
+    # Within the days the date inputs accept (min, max: "YYYY-MM-DD", compared as text), else the browser refuses to
+    # send the form: the graph page's link may give days before the first measure, or after the station's today (a
+    # visitor in another time zone), and the default 30 days start before the first measure of a new station
+    last_day = min(max(last_day, earliest), today)
+    first_day = min(max(first_day, earliest), last_day)
     step = parameters.get("step", [""])[0]
     step = step if step in [str(s) for s in csv_export.STEPS] else str(csv_export.MINUTE)
     minmax = parameters.get("minmax", [""])[0] in ("1", "on", "true")
@@ -133,6 +138,7 @@ def main():
         conn = db_module.get_conn()
         try:
             curs = conn.cursor()
+            curs.execute("SET SESSION max_statement_time = %s", (csv_export.MAX_STATEMENT_SECONDS,))
             sensors = csv_export.read_sensors(curs)
             spans = csv_export.read_spans(curs, {sensor["name"] for sensor in sensors})
         finally:
