@@ -14,8 +14,8 @@
     const minmax = form.elements.minmax;
     const format = form.elements.format;
     const estimate = document.getElementById("estimate");
-    // Measures read beyond which the visitor is told that the file may take minutes: the NAS reads ~75 000 a second
-    // (its 14 million measures of 2020 to 2026 in 3 minutes), a Raspberry Pi fewer
+    // Measures read beyond which the visitor is told that the file may take minutes: the NAS reads ~100 000 a second
+    // (its 21 million measures of 2020 to 2026, duplicates included, in 3 minutes), a Raspberry Pi fewer
     const MANY_MEASURES = 2000000;
     // An Excel file is compressed: from a fifth (to the minute) to half (daily) of the CSV file's size
     const EXCEL_SIZE = 0.25;

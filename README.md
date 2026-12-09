@@ -27,7 +27,7 @@ After each `git pull`: `bin/db_migrate.sh` (changes of the database), `bin/creat
 Sensor reading is written in **Python 3**, triggered every minute by **cron**.
 The web server is **Python 3**, without third-party library for the graphs: SVG thumbnails drawn by the server,
 interactive graph page (periods, zoom, values under the cursor) drawn in the browser.
-Data is stored in a **MariaDB** database: [its tables](docs/database.md).
+Data is stored in a **MariaDB** database: [its tables](docs/database.md), checked by `bin/db_check.sh`.
 
 ![Temperature graph](images/graph.png)
 

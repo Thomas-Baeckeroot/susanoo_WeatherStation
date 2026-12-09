@@ -3,7 +3,10 @@
 -- - sensor names up to 10 bytes everywhere (a camera such as 'grangette' has 9), as in sensors already;
 -- - the primary key of sensors (missing on some stations), its priority and decimals as TINYINT;
 -- - the foreign key raw_measures.sensor -> sensors.name: a measure of a sensor missing from sensors is refused.
--- On raw_measures, metadata only (in place, no copy of the table): seconds, even for tens of millions of rows.
+-- On raw_measures, in place without copying the table (LOCK=NONE: the collector and the pages keep working):
+-- metadata only on MariaDB 10.3 (4 to 6 s on the Raspberry Pis), but MariaDB 10.11 rebuilds the indexes holding
+-- the sensor's name: 31 min on the NAS (21 million measures, 64 MB of InnoDB cache), its disk saturated and the
+-- pages very slow meanwhile. Apply it at night there.
 -- The foreign key is added without MariaDB checking the existing measures (foreign_key_checks = 0: else it would
 -- copy the whole table), so they are checked first: refused while measures of unknown sensors remain
 -- (bin/db_check.sh lists them).

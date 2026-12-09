@@ -1,6 +1,6 @@
 # Database
 
-A MariaDB database (`weather_station` by default, `[DATABASE]` section of the config file), the same on each station: a Raspberry Pi or the master (e.g. a NAS). Its tables are created by `bin/db_initialization1_tables.sql` (with example sensors in `bin/db_initialization2_data.sql`), then changed by the migrations of `bin/db_migrations/`, which `bin/db_migrate.sh` applies and records in `schema_migrations`.
+A MariaDB database (`weather_station` by default, `[DATABASE]` section of the config file), the same on each station: a Raspberry Pi or the master (e.g. a NAS). Its tables are created by `bin/db_initialization1_tables.sql` (with example sensors in `bin/db_initialization2_data.sql`), then changed by the migrations of `bin/db_migrations/`, which `bin/db_migrate.sh` applies and records in `schema_migrations`. `bin/db_check.sh` checks them (see below).
 
 ```mermaid
 erDiagram
@@ -10,7 +10,7 @@ erDiagram
     sensors ||--o{ consolidated_measures : "unused"
 
     sensors {
-        VARBINARY(8) name PK "short name, e.g. temp_ext"
+        VARBINARY(10) name PK "short name, e.g. temp_ext"
         TINYINT priority "0 to 100, the higher the first"
         TEXT sensor_label "name shown on the pages"
         TINYINT decimals
@@ -28,11 +28,11 @@ erDiagram
     raw_measures {
         INTEGER epochtimestamp "seconds since 1970-01-01 UTC"
         REAL measure
-        VARBINARY(8) sensor FK
+        VARBINARY(10) sensor FK
         BOOLEAN synchronised "copied by the master"
     }
     captures {
-        VARBINARY(8) sensor_name "the camera"
+        VARBINARY(10) sensor_name "the camera"
         TINYTEXT filepath_last "latest picture"
         TINYTEXT filepath_data "latest picture with visible data"
     }
@@ -51,7 +51,7 @@ erDiagram
         REAL max_value
         REAL mean_value
         REAL total_values
-        VARBINARY(8) sensor
+        VARBINARY(10) sensor
         INTEGER period "seconds"
     }
     schema_migrations {
@@ -60,7 +60,7 @@ erDiagram
     }
 ```
 
-The numbers 004 to 008 are the migrations that added the columns.
+The numbers 004 to 008 are the migrations that added the columns; 009 made the sensor names 10 bytes long and added the primary key of `sensors` and the foreign key of `raw_measures` where they were missing.
 
 ## Tables
 
@@ -68,7 +68,7 @@ The numbers 004 to 008 are the migrations that added the columns.
   - `sensor_type`: how the data collector reads it, e.g. `temperature`, `camera`, `remote:<address>` (copied from another station), `weatherlink:<station>:<field>` (a Davis station read from the WeatherLink cloud).
   - `priority`: order of the home page's tiles, the higher the first. Above 70 in bold, a group whose sensors are all below 35 folded, hidden at 10 or below.
   - The `graph_*` columns: how the graphs draw it (smallest height of the scale, background colour bands, directions as dots, bottom and top of the scale). `home_group`: its group on the home page (`outdoor`, `sun`, `wind`, `rain`, `technical` or any other name).
-- **`raw_measures`**: every measure (one a minute per sensor of a Raspberry Pi, one per record of the WeatherLink cloud: every 15 minutes with a free subscription), all the history kept: 14 million rows on the NAS for 2020 to 2026. The pages reduce them in SQL when they read them (averages per pixel column of a graph, per line of an export). Indexes:
+- **`raw_measures`**: every measure (one a minute per sensor of a Raspberry Pi, one per record of the WeatherLink cloud: every 15 minutes with a free subscription), all the history kept: 17.6 million rows on the NAS for 2020 to 2026, one per sensor and second. The pages reduce them in SQL when they read them (averages per pixel column of a graph, per line of an export). Indexes:
   - `epoch_bindex (epochtimestamp)`;
   - `sensor_sync_epoch (sensor, synchronised, epochtimestamp)` (002): the rows a master has not copied yet;
   - `sensor_epoch_measure (sensor, epochtimestamp, measure)` (003): the graphs and the export read this index only, not the table.
@@ -77,16 +77,25 @@ The numbers 004 to 008 are the migrations that added the columns.
 - **`consolidated_measures`**: planned for downsampled history, unused (`consolidate_from_raw()` is unfinished and off): empty.
 - **`schema_migrations`**: the migrations applied.
 
-## On the existing stations
+## Checks
 
-Their tables were created by older versions of these scripts, or changed by hand. As checked on 2026-12-08:
+`bin/db_check.sh`, run as the data-collector user, reports without changing anything:
+- the keys of the tables and the migrations not applied yet;
+- the measures of each sensor: of sensors missing from `sensors`, without time, before 2000 or in the future;
+- the duplicates: a sensor measured more than once in the same second.
 
-| | SQL files | NAS (master) | tilleul | grangette |
-|---|---|---|---|---|
-| `sensors.name` | `VARBINARY(8)`, primary key | `VARBINARY(10)`, primary key | `VARBINARY(10)`, primary key | `VARBINARY(10)`, **no primary key** |
-| `captures.sensor_name` | `VARBINARY(8)` | `VARBINARY(10)` | `VARBINARY(10)` | `VARBINARY(10)` |
-| `sensors.priority`, `decimals` | `TINYINT` | `INT` | `TINYINT` | `INT` |
-| Foreign key `raw_measures.sensor` → `sensors.name` | yes | no | yes | no |
-| Other | | view `raw_measures_last` (unused) | | |
+`bin/db_check.sh --fix` then keeps one measure per sensor and second: the value of identical duplicates, the average of different ones, whose rows it first writes to `~/db_check_merged_<date>.tsv`.
 
-The names were widened for the camera `grangette` (9 characters).
+Run on 2026-12-09, before the migration 009 gave the stations the same tables. Older versions of these scripts had created them, some were changed by hand: names of 10 bytes, no primary key on grangette's `sensors`, the foreign key on tilleul only.
+
+| | NAS (master) | tilleul | grangette |
+|---|---|---|---|
+| Measures | 21.3 million | 3.0 million | 5.3 million |
+| Duplicates removed | 3 653 811 | 754 | 119 |
+| Seconds averaged (different values) | 303 | 39 | 72 |
+
+- **NAS:** its synchronisation had copied again measures of the Raspberry Pis (none since 2026-11-27). There, the merge took 96 minutes (with `PAUSE=2`) and the migration 009 31 minutes (an index rebuild on MariaDB 10.11), the pages slow meanwhile.
+- **tilleul:** around its daily restart (07:04).
+- **Different values:** some include a faulty reading (e.g. 630.69 and 1087.68 hPa in the same second), whose average is no more plausible.
+
+The NAS also has a view `raw_measures_last` that nothing uses.
