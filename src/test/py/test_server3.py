@@ -22,6 +22,8 @@ STATIC_SIZE = 3 * 1024 * 1024
 CGI_OUTPUT_SIZE = 3 * 1024 * 1024
 
 CGI_SCRIPTS = {
+    # The home page: tells the query it was given
+    "index.html": "import os\nprint('Content-Type: text/plain\\n')\nprint('home?' + os.environ['QUERY_STRING'])\n",
     # Unsuffixed, like captures.json or graph.svg: run through its shebang, i.e. the python3 found in PATH
     "which_python.json": "import sys\nprint('Content-Type: text/plain\\n')\nprint(sys.executable)\n",
     "slow.json": "import time\ntime.sleep(3)\nprint('Content-Type: text/plain\\n')\nprint('slow')\n",
@@ -51,7 +53,7 @@ def make_home():
     public_html = os.path.join(home, "public_html")
     os.makedirs(os.path.join(public_html, "html"))
     os.makedirs(os.path.join(home, ".config"))
-    for name in ["index.html", "capture.html", "captures.json", "graph.svg"]:
+    for name in ["capture.html", "captures.json", "graph.svg"]:
         with open(os.path.join(public_html, name), "w") as page:
             page.write("placeholder\n")
     for name, body in CGI_SCRIPTS.items():
@@ -132,6 +134,12 @@ class RunningServerTest(unittest.TestCase):
         self.assertEqual(200, response.status)
         cgi_python_dir = os.path.dirname(body.decode().strip())
         self.assertEqual(os.path.realpath(os.path.dirname(sys.executable)), os.path.realpath(cgi_python_dir))
+
+    def test_site_address_alone_shows_the_home_page(self):
+        for path, page in (("/", "home?"), ("/?lang=fr", "home?lang=fr"), ("/index.html?lang=fr", "home?lang=fr")):
+            response, body = self.request(path)
+            self.assertEqual(200, response.status, path)
+            self.assertEqual(page, body.decode().strip(), path)
 
     def test_requests_are_served_in_parallel(self):
         slow = threading.Thread(target=self.request, args=("/slow.json",))

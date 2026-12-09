@@ -27,9 +27,13 @@ MYSQL="${MYSQL:-mysql}"
 # table nearly all the time: a long ALTER then builds its index and fails at the end. Pause that sync first by
 # holding, on the master as its collector user, ~/.susanoo-sync-locks/<remote>_values.lock (flock) until done.
 LOCK_WAIT_TIMEOUT="${LOCK_WAIT_TIMEOUT:-10}"
-# Synology's MariaDB package client is not always in PATH
-if ! command -v "${MYSQL}" > /dev/null && [ -x /usr/local/mariadb10/bin/mysql ]; then
-    MYSQL=/usr/local/mariadb10/bin/mysql
+# Synology's MariaDB package client is not always in PATH; recent MariaDB packages may only have 'mariadb'
+if ! command -v "${MYSQL}" > /dev/null; then
+    if [ -x /usr/local/mariadb10/bin/mysql ]; then
+        MYSQL=/usr/local/mariadb10/bin/mysql
+    elif command -v mariadb > /dev/null; then
+        MYSQL=mariadb
+    fi
 fi
 
 . "$(dirname "$0")/db_config.sh"

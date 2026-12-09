@@ -176,6 +176,10 @@ class LoggingCGIHandler(http.server.CGIHTTPRequestHandler):
         return super().run_cgi()
 
     def send_head(self):
+        # The site's address alone shows the home page (its folder is no CGI script: 403), with the same relative
+        # links as index.html
+        if self.path == "/" or self.path.startswith("/?"):
+            self.path = "/index.html" + self.path[1:]
         self.range_remaining = None
         range_header = self.headers.get("Range")
         match = RANGE_PATTERN.match(range_header.strip()) if range_header else None

@@ -11,6 +11,7 @@
     "weekday_date_year": "{yyyy}年{m}月{d}日 {wd}",
     "hour": "{H}时",
     "month_year": "{yyyy}年{mon}",
+    "decimal": ".",
     "days": ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
     "months": ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
     "compass": ["北", "北东北", "东北", "东东北", "东", "东东南", "东南", "南东南", "南", "南西南", "西南", "西西南", "西", "西西北", "西北", "北西北"]
@@ -33,7 +34,9 @@
     "no_photo_yet": "暂无照片",
     "refresh": "刷新",
     "customise": "自定义",
-    "database_error": "读取数据库出错：数值不可用。"
+    "database_error": "读取数据库出错：数值不可用。",
+    "export": "导出",
+    "source_code": "源代码（GitHub）"
   },
   "customise": {
     "customise": "自定义",
@@ -74,6 +77,8 @@
     "title": "图表",
     "home": "首页",
     "sensor": "传感器：",
+    "export": "导出",
+    "export_title": "将这些测量值下载为 Excel 或 CSV 文件",
     "spans_label": "显示时段",
     "spans": {
       "86400": "24小时",
@@ -112,6 +117,49 @@
     "no_pictures": "该日期没有照片！",
     "loading": "加载中…",
     "picture": "摄像头照片"
+  },
+  "export": {
+    "title": "导出数据",
+    "intro": "将测量值下载为 Excel 或 CSV 文件：每个时间一行，每个传感器一列。",
+    "sensors": "传感器",
+    "all": "全选",
+    "none": "全不选",
+    "since": "自 {date} 起",
+    "between": "{first} 至 {last}",
+    "period": "时段",
+    "from": "从",
+    "to": "到",
+    "all_period": "全部",
+    "values": "数值",
+    "steps": {
+      "60": "每次测量（精确到分钟）",
+      "600": "10 分钟平均值",
+      "3600": "每小时平均值",
+      "86400": "每日平均值"
+    },
+    "minmax": "包括最小值和最大值",
+    "format": "文件",
+    "format_xlsx": "Excel（.xlsx）",
+    "format_csv_semicolon": "CSV，列以“;”分隔，小数点为逗号",
+    "format_csv_comma": "CSV，列以“,”分隔，小数点为句点",
+    "estimate": "约 {rows} 行、{columns} 列（{size}）。",
+    "slow": "约需读取 {measures} 个测量值：文件可能需要几分钟才能生成。",
+    "too_many_rows": "约 {rows} 行：超过 Excel 能打开的行数（{max}）。请选择更短的时段或平均值。",
+    "no_sensor": "请至少选择一个传感器。",
+    "bad_period": "时段无效：开始日期不能晚于结束日期。",
+    "size_kb": "{size} KB",
+    "size_mb": "{size} MB",
+    "download": "下载",
+    "note": "时间为气象站的当地时间。Excel 文件可直接在 Excel、LibreOffice、Numbers 或 Google Sheets 中打开。CSV 文件只有在其分隔符与计算机的区域设置一致时才能正确打开。",
+    "date_column": "日期",
+    "column_average": "{sensor} 平均",
+    "column_min": "{sensor} 最小",
+    "column_max": "{sensor} 最大",
+    "column_total": "{sensor} 累计",
+    "file_name": "weather",
+    "interrupted": "导出不完整：服务器无法读取该时段的其余部分。请重试，或选择更短的时段。",
+    "truncated": "导出不完整：超过 {max} 行，即 Excel 能打开的最大行数。请选择更短的时段或平均值。",
+    "back": "返回"
   },
   "errors": {
     "graph": "错误",
