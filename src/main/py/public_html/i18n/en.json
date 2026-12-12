@@ -11,6 +11,7 @@
     "weekday_date_year": "{wd} {d} {mon} {yyyy}",
     "hour": "{H}:00",
     "month_year": "{mon} {yyyy}",
+    "decimal": ".",
     "days": ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
     "compass": ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
@@ -33,7 +34,9 @@
     "no_photo_yet": "No photo yet",
     "refresh": "Refresh",
     "customise": "Customise",
-    "database_error": "Error reading the database: values unavailable."
+    "database_error": "Error reading the database: values unavailable.",
+    "export": "Export",
+    "source_code": "Source code on GitHub"
   },
   "customise": {
     "customise": "Customise",
@@ -74,6 +77,8 @@
     "title": "Graph",
     "home": "home",
     "sensor": "Sensor:",
+    "export": "Export",
+    "export_title": "Download these measures as an Excel or CSV file",
     "spans_label": "Period shown",
     "spans": {
       "86400": "24 h",
@@ -112,6 +117,49 @@
     "no_pictures": "No pictures for this date!",
     "loading": "loading…",
     "picture": "Picture of the camera"
+  },
+  "export": {
+    "title": "Export the data",
+    "intro": "Download the measures as an Excel or CSV file: a row per time, a column per sensor.",
+    "sensors": "Sensors",
+    "all": "All",
+    "none": "None",
+    "since": "since {date}",
+    "between": "{first} to {last}",
+    "period": "Period",
+    "from": "From",
+    "to": "to",
+    "all_period": "All",
+    "values": "Values",
+    "steps": {
+      "60": "Every measure (to the minute)",
+      "600": "Averages over 10 minutes",
+      "3600": "Hourly averages",
+      "86400": "Daily averages"
+    },
+    "minmax": "With the minimum and maximum",
+    "format": "File",
+    "format_xlsx": "Excel (.xlsx)",
+    "format_csv_semicolon": "CSV, columns separated by “;”, decimal comma",
+    "format_csv_comma": "CSV, columns separated by “,”, decimal point",
+    "estimate": "About {rows} rows and {columns} columns ({size}).",
+    "slow": "About {measures} measures to read: the file may take a few minutes to arrive.",
+    "too_many_rows": "About {rows} rows: more than Excel opens ({max}). Choose a shorter period or averages.",
+    "no_sensor": "Choose at least one sensor.",
+    "bad_period": "Invalid period: choose a start date on or before the end date.",
+    "size_kb": "{size} kB",
+    "size_mb": "{size} MB",
+    "download": "Download",
+    "note": "Times are the station's local time. The Excel file opens as it is in Excel, LibreOffice, Numbers or Google Sheets. A CSV file opens well only with the separators of the computer's regional settings.",
+    "date_column": "Date",
+    "column_average": "{sensor} average",
+    "column_min": "{sensor} min",
+    "column_max": "{sensor} max",
+    "column_total": "{sensor} total",
+    "file_name": "weather",
+    "interrupted": "Export incomplete: the server could not read the rest of the period. Try again, or choose a shorter period.",
+    "truncated": "Export incomplete: more than {max} rows, the most Excel opens. Choose a shorter period or averages.",
+    "back": "Back"
   },
   "errors": {
     "graph": "Error",

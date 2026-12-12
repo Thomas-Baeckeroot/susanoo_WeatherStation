@@ -11,6 +11,7 @@
     "weekday_date_year": "{wd} {d}.{m}.{yyyy}",
     "hour": "{H}:00",
     "month_year": "{mon} {yyyy}",
+    "decimal": ",",
     "days": ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."],
     "months": ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."],
     "compass": ["N", "NNO", "NO", "ONO", "O", "OSO", "SO", "SSO", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
@@ -33,7 +34,9 @@
     "no_photo_yet": "Noch kein Foto",
     "refresh": "Aktualisieren",
     "customise": "Anpassen",
-    "database_error": "Fehler beim Lesen der Datenbank: Werte nicht verfügbar."
+    "database_error": "Fehler beim Lesen der Datenbank: Werte nicht verfügbar.",
+    "export": "Exportieren",
+    "source_code": "Quellcode auf GitHub"
   },
   "customise": {
     "customise": "Anpassen",
@@ -74,6 +77,8 @@
     "title": "Diagramm",
     "home": "Startseite",
     "sensor": "Sensor:",
+    "export": "Exportieren",
+    "export_title": "Diese Messwerte als Excel- oder CSV-Datei herunterladen",
     "spans_label": "Angezeigter Zeitraum",
     "spans": {
       "86400": "24 Std.",
@@ -112,6 +117,49 @@
     "no_pictures": "Keine Bilder für dieses Datum!",
     "loading": "wird geladen…",
     "picture": "Bild der Kamera"
+  },
+  "export": {
+    "title": "Daten exportieren",
+    "intro": "Die Messwerte als Excel- oder CSV-Datei herunterladen: eine Zeile pro Zeitpunkt, eine Spalte pro Sensor.",
+    "sensors": "Sensoren",
+    "all": "Alle",
+    "none": "Keine",
+    "since": "seit {date}",
+    "between": "{first} bis {last}",
+    "period": "Zeitraum",
+    "from": "Vom",
+    "to": "bis",
+    "all_period": "Alles",
+    "values": "Werte",
+    "steps": {
+      "60": "Jede Messung (minutengenau)",
+      "600": "Mittelwerte über 10 Minuten",
+      "3600": "Stundenmittel",
+      "86400": "Tagesmittel"
+    },
+    "minmax": "Mit Minimum und Maximum",
+    "format": "Datei",
+    "format_xlsx": "Excel (.xlsx)",
+    "format_csv_semicolon": "CSV, Spalten getrennt durch „;“, Dezimalkomma",
+    "format_csv_comma": "CSV, Spalten getrennt durch „,“, Dezimalpunkt",
+    "estimate": "Etwa {rows} Zeilen und {columns} Spalten ({size}).",
+    "slow": "Etwa {measures} Messwerte zu lesen: Die Datei kann einige Minuten brauchen.",
+    "too_many_rows": "Etwa {rows} Zeilen: mehr, als Excel öffnet ({max}). Einen kürzeren Zeitraum oder Mittelwerte wählen.",
+    "no_sensor": "Mindestens einen Sensor wählen.",
+    "bad_period": "Ungültiger Zeitraum: Das Startdatum muss vor dem Enddatum oder auf ihm liegen.",
+    "size_kb": "{size} kB",
+    "size_mb": "{size} MB",
+    "download": "Herunterladen",
+    "note": "Zeiten in der Ortszeit der Station. Die Excel-Datei öffnet sich unverändert in Excel, LibreOffice, Numbers oder Google Sheets. Eine CSV-Datei öffnet sich nur mit den Trennzeichen der Regionaleinstellungen des Computers richtig.",
+    "date_column": "Datum",
+    "column_average": "{sensor} Mittel",
+    "column_min": "{sensor} Min",
+    "column_max": "{sensor} Max",
+    "column_total": "{sensor} Summe",
+    "file_name": "wetter",
+    "interrupted": "Export unvollständig: Der Server konnte den Rest des Zeitraums nicht lesen. Erneut versuchen oder einen kürzeren Zeitraum wählen.",
+    "truncated": "Export unvollständig: mehr als {max} Zeilen, das Maximum, das Excel öffnet. Einen kürzeren Zeitraum oder Mittelwerte wählen.",
+    "back": "Zurück"
   },
   "errors": {
     "graph": "Fehler",

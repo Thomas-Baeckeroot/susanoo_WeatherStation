@@ -7,6 +7,7 @@ import fcntl
 import hc_sr04_lib_test
 import public_html.db_module as db_module
 import logging
+import measures_store
 import os
 import pathlib
 import picture_sync
@@ -125,25 +126,13 @@ def copy_values_from_server(sensor_dest, remote_server_src, conn_local_dest):
                 log.debug("\t{0} differs on '{1}': '{2}', kept '{3}'"
                           .format(column, remote_server_src, value_src, value_dest))
 
-        curs_src.execute("SELECT  epochtimestamp, measure"
-                         "  FROM  raw_measures"
-                         " WHERE  sensor = %s AND synchronised = FALSE"
-                         " ORDER BY epochtimestamp LIMIT %s",
-                         (sensor_name, SYNC_BATCH_SIZE))
-        rows = curs_src.fetchall()
-        if rows:
-            curs_dest.executemany("INSERT INTO raw_measures (epochtimestamp, measure, sensor) VALUES (%s, %s, %s)",
-                                  [(epoch, measure, sensor_name) for (epoch, measure) in rows])
-        # Local commit first: if marking them on the remote then fails, the rows are copied again
-        # next run (duplicates) rather than lost
-        conn_local_dest.commit()
-        if rows:
-            epochs = [epoch for (epoch, measure) in rows]
-            curs_src.execute("UPDATE raw_measures SET synchronised = TRUE"
-                             " WHERE sensor = %s AND epochtimestamp IN (" + ", ".join(["%s"] * len(epochs)) + ")",
-                             [sensor_name] + epochs)
-        conn_remote_src.commit()
-        log.info("\t=> Imported '{0}' records from '{1}'.".format(len(rows), remote_server_src))
+        # The measures not synchronised yet: stored here first, then marked on the remote. A failure in between
+        # copies them again next run, where measures_store finds them already stored (logged): never lost
+        read, stored = measures_store.copy_new_measures(conn_remote_src, conn_local_dest, sensor_name,
+                                                        "copy from " + remote_server_src, SYNC_BATCH_SIZE)
+        log.info("\t=> {0} measure(s) of '{1}' read from '{2}': {3} stored, {4} already stored, {5} kept apart"
+                 " (another value at their second)".format(read, sensor_name, remote_server_src, stored.inserted,
+                                                           stored.identical, stored.conflicting))
     except Exception as err:
         log.exception("\tError '{0}' while copying '{1}' from '{2}'".format(err, sensor_name, remote_server_src))
         for conn in (conn_remote_src, conn_local_dest):
@@ -375,10 +364,7 @@ def main():  # Expected to be called once per minute
 
         if measure is not None:
             log.info(f"\t=> Sensor '{sensor_name}' -> {measure}")
-            values.append("(" \
-                          + str(utils.epoch_now()) + "," \
-                          + str(func.round_value_decimals(measure, decimals)) + ", '" \
-                          + sensor_name + "')")
+            values.append((utils.epoch_now(), func.round_value_decimals(measure, decimals), sensor_name))
         elif not sensor_type.startswith(("remote:", weatherlink.TYPE_PREFIX)):
             log.info(f"\t=> Sensor '{sensor_name}' -> No value")
 
@@ -398,18 +384,19 @@ def main():  # Expected to be called once per minute
             except Exception as err:
                 log.warning("Local database connection not restored: {0}".format(err))
 
-    # Add values to database
+    # Add values to database: never lost, kept for later when they cannot be stored now (database unreachable...)
     if values:
-        sql_insert = "INSERT INTO raw_measures(epochtimestamp, measure, sensor) VALUES " \
-                     + ",".join(values) + ";"
-        log.info(str(sql_insert))
+        log.info("Measures of this run: {0}".format(values))
         try:
-            curs.execute(sql_insert)
-        except Exception as err:
-            log.exception("Error '{0}' occurred when trying to execute the upper request!".format(err))
-            failed_request.append(sql_insert)
-        finally:
+            measures_store.store(curs, values, "collector")
             conn.commit()
+        except Exception as err:
+            log.exception("Error '{0}' while storing the measures of this run".format(err))
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            failed_request.append_measures(values, "collector")
     else:
         log.debug("values = {0}".format(values))
         log.warning("No values to insert into DB!")
@@ -448,7 +435,8 @@ def main():  # Expected to be called once per minute
     # this minute's local measures. Commits its own rows; a failure never stops this run.
     if weatherlink_sensors and conn is not None:
         try:
-            weatherlink.collect(conn, weatherlink_sensors, utils.get_config(), utils.epoch_now(), SYNC_LOCKS_FOLDER)
+            weatherlink.collect(conn, weatherlink_sensors, utils.get_config(), utils.epoch_now(), SYNC_LOCKS_FOLDER,
+                                keep=failed_request.append_measures)
         except Exception as err:
             log.exception("WeatherLink: error '{0}'".format(err))
             try:
