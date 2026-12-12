@@ -7,12 +7,14 @@ import fcntl
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
 import urllib.error
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "main", "py"))
+import measures_store  # noqa: E402
 import weatherlink  # noqa: E402
 
 KEY = "k3y0123456789abcdef0123456789abc"
@@ -80,32 +82,46 @@ class FakeOpener:
 
 
 class FakeCursor:
-    def __init__(self, rows):
+    def __init__(self, rows, failing):
         self.rows = rows  # [(epoch, measure, sensor)] shared with the connection
+        self.failing = failing  # inserts raise, as with the database unreachable
         self.result = None
+        self.rowcount = -1
 
     def execute(self, sql, params=()):
         sql % tuple("x" for _ in params)  # the query must survive pymysql's % formatting
-        assert sql.startswith("SELECT MAX(epochtimestamp) FROM raw_measures WHERE sensor = %s"), sql
-        epochs = [epoch for (epoch, measure, sensor) in self.rows if sensor == params[0]]
-        self.result = (max(epochs) if epochs else None,)
+        if sql.startswith("SELECT MAX(epochtimestamp) FROM raw_measures WHERE sensor = %s"):
+            epochs = [epoch for (epoch, measure, sensor) in self.rows if sensor == params[0]]
+            self.result = [(max(epochs) if epochs else None,)]
+        else:  # the values already stored at these seconds, read by measures_store.store()
+            assert sql.startswith("SELECT epochtimestamp, measure FROM raw_measures WHERE sensor = %s"), sql
+            sensor, first, last = params
+            self.result = [(epoch, measure) for (epoch, measure, name) in self.rows
+                           if name == sensor and first <= epoch <= last]
 
     def fetchone(self):
+        return self.result[0]
+
+    def fetchall(self):
         return self.result
 
     def executemany(self, sql, rows):
-        assert sql == "INSERT INTO raw_measures (epochtimestamp, measure, sensor) VALUES (%s, %s, %s)", sql
+        assert sql == measures_store.INSERT, sql
+        if self.failing:
+            raise OSError("(2003, \"Can't connect to MySQL server\")")
         self.rows.extend(rows)
+        self.rowcount = len(rows)
 
 
 class FakeConn:
-    def __init__(self, rows=None):
+    def __init__(self, rows=None, failing=False):
         self.rows = rows if rows is not None else []
+        self.failing = failing
         self.commits = 0
         self.rollbacks = 0
 
     def cursor(self):
-        return FakeCursor(self.rows)
+        return FakeCursor(self.rows, self.failing)
 
     def commit(self):
         self.commits += 1
@@ -254,10 +270,15 @@ class RequestTest(unittest.TestCase):
 class CollectTest(unittest.TestCase):
     def setUp(self):
         self.locks = tempfile.mkdtemp()
+        self.saved_conflicts_file = measures_store.CONFLICTS_FILE
+        measures_store.CONFLICTS_FILE = os.path.join(self.locks, "conflicting_measures.tsv")
 
-    def collect(self, conn, opener, now, rows=SENSOR_ROWS, config=CONFIG):
+    def tearDown(self):
+        measures_store.CONFLICTS_FILE = self.saved_conflicts_file
+
+    def collect(self, conn, opener, now, rows=SENSOR_ROWS, config=CONFIG, keep=None):
         with self.assertLogs("weatherlink", level="DEBUG") as logs:
-            inserted = weatherlink.collect(conn, rows, config, now, self.locks, opener)
+            inserted = weatherlink.collect(conn, rows, config, now, self.locks, opener, keep)
         text = "\n".join(logs.output)
         self.assertNotIn(KEY, text)
         self.assertNotIn(SECRET, text)
@@ -318,6 +339,27 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(self.collect(conn, opener, TS + 60)[0], 0)  # not every run
         self.assertEqual(len(opener.requests), 1)
         self.assertEqual(self.collect(conn, opener, TS + 300)[0], 5)
+
+    def test_records_kept_when_the_database_refuses_them(self):
+        # Basic subscription: no history, a record not stored now would be lost. Kept, then not read again
+        conn, opener, kept = FakeConn(failing=True), FakeOpener(CURRENT), []
+        inserted, text = self.collect(conn, opener, TS + 120, keep=lambda rows, origin: kept.append((rows, origin)))
+        self.assertEqual(conn.rows, [])
+        self.assertEqual(1, len(kept))
+        self.assertEqual("WeatherLink 'davis'", kept[0][1])
+        self.assertIn((TS, 2.7, "dv_temp"), kept[0][0])
+        self.assertEqual(5, len(kept[0][0]))
+        self.assertIn("ERROR:weatherlink:WeatherLink station 'davis': records not stored now", text)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(self.collect(conn, opener, TS + 180, keep=kept.append)[0], 0)  # next record not due yet
+        self.assertEqual(len(opener.requests), 1)
+        # Without anywhere to keep them, the error is raised as before: logged, read again next run
+        conn = FakeConn(failing=True)
+        shutil.rmtree(self.locks)
+        os.makedirs(self.locks)
+        inserted, text = self.collect(conn, FakeOpener(CURRENT), TS + 120)
+        self.assertEqual(inserted, 0)
+        self.assertIn("Can't connect to MySQL server", text)
 
     def test_missing_section_and_malformed_type_do_not_stop_the_others(self):
         rows = [("bad", 0, "weatherlink:davis"), ("other", 1, "weatherlink:other:temp")] + SENSOR_ROWS[:1]

@@ -30,6 +30,7 @@ import contextlib
 import fcntl
 import json
 import logging
+import measures_store
 import os
 import re
 import urllib.error
@@ -208,10 +209,12 @@ def last_epochs(curs, names):
     return epochs
 
 
-def collect_station(conn, station, sensors, config, now, locks_folder, opener=urllib.request.urlopen):
+def collect_station(conn, station, sensors, config, now, locks_folder, opener=urllib.request.urlopen, keep=None):
     """Reads the current conditions of one station when due and stores the new records of its sensors.
 
-    `sensors`: [(name, decimals, field, lsid)]. Returns the number of rows inserted (0 when not due)."""
+    `sensors`: [(name, decimals, field, lsid)]. Returns the number of rows inserted (0 when not due). Records that
+    cannot be stored (database error) are given to keep(rows, origin) (failed_request.append_measures(): stored by a
+    later run, as a Basic subscription has no history to read them again); without `keep`, the error is raised."""
     station_id, api_key, api_secret, interval = station_settings(config, station)
     state_path = os.path.join(locks_folder, "weatherlink_" + station + ".json")
     with station_lock(locks_folder, station) as acquired:
@@ -240,17 +243,28 @@ def collect_station(conn, station, sensors, config, now, locks_folder, opener=ur
             if last[name] is not None and ts <= last[name]:
                 continue  # record already stored
             rows.append((ts, round_value(value, decimals), name))
-        if rows:
-            curs.executemany("INSERT INTO raw_measures (epochtimestamp, measure, sensor) VALUES (%s, %s, %s)", rows)
-        conn.commit()
+        origin = "WeatherLink '{0}'".format(station)
+        try:
+            measures_store.store(curs, rows, origin)
+            conn.commit()
+        except Exception:
+            if keep is None:
+                raise
+            log.exception("WeatherLink station '{0}': records not stored now".format(station))
+            keep(rows, origin)  # first (a dead connection may fail to roll back): stored later, not read again
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         write_due(state_path, next_due(record_times, now, interval))  # after the commit: else retried next run
         log.info("WeatherLink station '{0}': {1} new value(s) {2}".format(station, len(rows), rows))
         return len(rows)
 
 
-def collect(conn, sensor_rows, config, now, locks_folder, opener=urllib.request.urlopen):
+def collect(conn, sensor_rows, config, now, locks_folder, opener=urllib.request.urlopen, keep=None):
     """Stores the new records of every WeatherLink sensor. `sensor_rows`: (name, decimals, sensor_type) with
-    name as str. A failing station is logged and does not stop the others. Returns the rows inserted."""
+    name as str. A failing station is logged and does not stop the others. Returns the rows inserted. `keep`: see
+    collect_station()."""
     stations = {}
     for (name, decimals, sensor_type) in sensor_rows:
         parsed = parse_sensor_type(sensor_type)
@@ -263,7 +277,7 @@ def collect(conn, sensor_rows, config, now, locks_folder, opener=urllib.request.
     inserted = 0
     for station, sensors in sorted(stations.items()):
         try:
-            inserted += collect_station(conn, station, sensors, config, now, locks_folder, opener)
+            inserted += collect_station(conn, station, sensors, config, now, locks_folder, opener, keep)
         except Exception as err:
             log.error("WeatherLink station '{0}': {1}".format(station, err))
             try:
