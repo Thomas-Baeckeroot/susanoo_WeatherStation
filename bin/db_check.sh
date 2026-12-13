@@ -4,14 +4,14 @@
 #   bin/db_check.sh          report, changing nothing: keys of the tables, measures per sensor (of sensors missing
 #                            from the sensors table, without time, before 2000 or in the future), duplicates (a
 #                            sensor measured twice in the same second, e.g. a measure the master's synchronisation
-#                            copied again)
+#                            copied again; impossible once the unique key of migration 010 is there: not searched)
 #   bin/db_check.sh --fix    the same, then keeps one measure per sensor and second: the value of identical
 #                            duplicates, the average of different ones (their rows written to a file first)
 # Exit code: 0 nothing to report (after --fix: nothing left), 1 problems found (left), 2 usage or database error.
-# Reads the whole raw_measures table twice: about 5 minutes each on the NAS for 20 million measures. The collector
-# and the web pages keep working meanwhile (reads without locks, changes in small transactions); on a slow server
-# (the NAS: 64 MB of InnoDB cache, a hard disk), PAUSE=<seconds> between the transactions of --fix leaves it
-# responsive, e.g. PAUSE=2 bin/db_check.sh --fix
+# Reads the whole raw_measures table twice (once with the unique key): about 5 minutes each on the NAS for 20 million
+# measures. The collector and the web pages keep working meanwhile (reads without locks, changes in small
+# transactions); on a slow server (the NAS: 64 MB of InnoDB cache, a hard disk), PAUSE=<seconds> between the
+# transactions of --fix leaves it responsive, e.g. PAUSE=2 bin/db_check.sh --fix
 
 usage() {
     echo "Usage: $0 [--fix]"
@@ -71,16 +71,31 @@ primary_key=$(sql -e "SELECT COUNT(*) FROM information_schema.table_constraints
 foreign_key=$(sql -e "SELECT COUNT(*) FROM information_schema.referential_constraints
                       WHERE constraint_schema = DATABASE() AND table_name = 'raw_measures'
                         AND referenced_table_name = 'sensors'") || exit 2
+# The unique key of migration 010: with it, a sensor cannot be measured twice in the same second
+unique_key=$(sql -e "SELECT COUNT(*) FROM (SELECT index_name FROM information_schema.statistics
+                     WHERE table_schema = DATABASE() AND table_name = 'raw_measures' AND non_unique = 0
+                     GROUP BY index_name
+                     HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index) = 'sensor,epochtimestamp') AS k") \
+    || exit 2
 sensor_rows=$(sql -e "SELECT COUNT(*) FROM sensors") || exit 2
 echo "  sensors: ${sensor_rows} rows, primary key: $([ "${primary_key}" = 0 ] && echo no || echo yes);" \
-     "raw_measures: foreign key to sensors: $([ "${foreign_key}" = 0 ] && echo no || echo yes)"
-[ "${primary_key}" = 0 ] && problem "no primary key on sensors (bin/db_migrate.sh adds it: migration 009)"
-[ "${foreign_key}" = 0 ] && problem "no foreign key from raw_measures to sensors (bin/db_migrate.sh adds it: migration 009)"
+     "raw_measures: foreign key to sensors: $([ "${foreign_key}" = 0 ] && echo no || echo yes)," \
+     "unique key (sensor, second): $([ "${unique_key}" = 0 ] && echo no || echo yes)"
+# The migrations not applied yet: a key that one of them adds is part of that problem, not another one
+status=$(MYSQL="${MYSQL}" "$(dirname "$0")/db_migrate.sh" --status) || exit 2
+pending=$(printf '%s\n' "${status}" | sed -n 's/^pending  *//p')
+missing_key() {  # <migration> <description>: a key missing although its migration is recorded (dropped since?)
+    printf '%s\n' "${pending}" | grep -q "^$1_" ||
+        problem "$2, although migration $1 is recorded as applied: run its file bin/db_migrations/$1_*.sql again"
+}
+[ "${primary_key}" = 0 ] && missing_key 009 "no primary key on sensors"
+[ "${foreign_key}" = 0 ] && missing_key 009 "no foreign key from raw_measures to sensors"
+[ "${unique_key}" = 0 ] && missing_key 010 "no unique key (sensor, epochtimestamp) on raw_measures"
 named_twice=$(sql -e "SELECT CONCAT(name, ' (', COUNT(*), ' rows)') FROM sensors GROUP BY name HAVING COUNT(*) > 1") \
     || exit 2
 [ -n "${named_twice}" ] && problem "sensors named twice in sensors:" ${named_twice}
-pending=$(MYSQL="${MYSQL}" "$(dirname "$0")/db_migrate.sh" --status | grep -c '^pending')
-[ "${pending}" != 0 ] && problem "${pending} migration(s) not applied yet: bin/db_migrate.sh"
+[ -n "${pending}" ] && problem "$(printf '%s\n' "${pending}" | wc -l | tr -d ' ') migration(s) not applied yet:" \
+    ${pending} "(bin/db_migrate.sh)"
 
 echo "== Measures per sensor (reading all of them...)"
 # One read of the index (sensor, epochtimestamp, measure): the table itself is not read
@@ -104,50 +119,55 @@ unknown=$(printf '%s\n' "${per_sensor}" | awk -F'\t' '$2 == 1 { printf "%s%s (%s
 odd_times=$(printf '%s\n' "${per_sensor}" | awk -F'\t' '{ t += $7; o += $8; f += $9 } END { if (t + o + f) printf "%d without time, %d before 2000, %d more than an hour in the future", t, o, f }')
 [ -n "${odd_times}" ] && problem "measures with an unlikely time: ${odd_times} (not fixed by this script)"
 
-echo "== Duplicates: a sensor measured more than once in the same second (reading all the measures again...)"
-# The seconds measured twice or more. With --fix, a table that the merging transactions below read (one
-# session each); else a temporary one
-if [ "${fix}" = true ]; then
-    create="DROP TABLE IF EXISTS ${WORK_TABLE}; CREATE TABLE"
+if [ "${unique_key}" != 0 ]; then
+    echo "== Duplicates: none possible, the unique key of raw_measures refuses them (not searched)"
+    seconds=0
 else
-    create="CREATE TEMPORARY TABLE"
-fi
-summary=$(sql -e "
-    ${create} ${WORK_TABLE} (
-        id              INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        sensor          VARBINARY(10) NOT NULL,
-        epochtimestamp  INT NOT NULL,
-        measures        INT NOT NULL,
-        distinct_values INT NOT NULL,
-        lowest          DOUBLE NULL,
-        average         DOUBLE NULL,
-        synchronised    BOOLEAN NOT NULL DEFAULT FALSE
-    ) ENGINE=InnoDB;
-    INSERT INTO ${WORK_TABLE} (sensor, epochtimestamp, measures, distinct_values, lowest, average)
-        SELECT sensor, epochtimestamp, COUNT(*), COUNT(DISTINCT measure), MIN(measure), AVG(measure)
-        FROM raw_measures WHERE sensor IS NOT NULL AND epochtimestamp IS NOT NULL
-        GROUP BY sensor, epochtimestamp HAVING COUNT(*) > 1
-        ORDER BY sensor, epochtimestamp;
-    SELECT 'sensor', sensor, COUNT(*), SUM(measures) - COUNT(*), SUM(distinct_values > 1),
-           FROM_UNIXTIME(MIN(epochtimestamp)), FROM_UNIXTIME(MAX(epochtimestamp))
-    FROM ${WORK_TABLE} GROUP BY sensor ORDER BY sensor;
-    SELECT 'example', d.sensor, FROM_UNIXTIME(d.epochtimestamp),
-           (SELECT GROUP_CONCAT(r.measure ORDER BY r.measure SEPARATOR ' / ') FROM raw_measures AS r
-            WHERE r.sensor = d.sensor AND r.epochtimestamp = d.epochtimestamp)
-    FROM ${WORK_TABLE} AS d WHERE d.distinct_values > 1 ORDER BY d.epochtimestamp DESC LIMIT 5") || exit 2
-seconds=$(printf '%s\n' "${summary}" | awk -F'\t' '$1 == "sensor" { n += $3 } END { print n + 0 }')
-extra=$(printf '%s\n' "${summary}" | awk -F'\t' '$1 == "sensor" { n += $4 } END { print n + 0 }')
-different=$(printf '%s\n' "${summary}" | awk -F'\t' '$1 == "sensor" { n += $5 } END { print n + 0 }')
-if [ "${seconds}" = 0 ]; then
-    echo "  none"
-else
-    printf '  %-10s %9s  %9s  %9s  %-19s  %s\n' sensor seconds "too many" different first last
-    printf '%s\n' "${summary}" | awk -F'\t' '$1 == "sensor" { printf "  %-10s %9s  %9s  %9s  %-19s  %s\n", $2, $3, $4, $5, $6, $7 }'
-    echo "  ${seconds} seconds measured more than once: ${extra} measures too many," \
-         "${different} of these seconds with different values, e.g.:"
-    printf '%s\n' "${summary}" | awk -F'\t' '$1 == "example" { printf "    %s %s: %s\n", $2, $3, $4 }'
-    if [ "${fix}" = false ]; then
-        problem "duplicated measures: bin/db_check.sh --fix keeps one per sensor and second"
+    echo "== Duplicates: a sensor measured more than once in the same second (reading all the measures again...)"
+    # The seconds measured twice or more. With --fix, a table that the merging transactions below read (one
+    # session each); else a temporary one
+    if [ "${fix}" = true ]; then
+        create="DROP TABLE IF EXISTS ${WORK_TABLE}; CREATE TABLE"
+    else
+        create="CREATE TEMPORARY TABLE"
+    fi
+    summary=$(sql -e "
+        ${create} ${WORK_TABLE} (
+            id              INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            sensor          VARBINARY(10) NOT NULL,
+            epochtimestamp  INT NOT NULL,
+            measures        INT NOT NULL,
+            distinct_values INT NOT NULL,
+            lowest          DOUBLE NULL,
+            average         DOUBLE NULL,
+            synchronised    BOOLEAN NOT NULL DEFAULT FALSE
+        ) ENGINE=InnoDB;
+        INSERT INTO ${WORK_TABLE} (sensor, epochtimestamp, measures, distinct_values, lowest, average)
+            SELECT sensor, epochtimestamp, COUNT(*), COUNT(DISTINCT measure), MIN(measure), AVG(measure)
+            FROM raw_measures WHERE sensor IS NOT NULL AND epochtimestamp IS NOT NULL
+            GROUP BY sensor, epochtimestamp HAVING COUNT(*) > 1
+            ORDER BY sensor, epochtimestamp;
+        SELECT 'sensor', sensor, COUNT(*), SUM(measures) - COUNT(*), SUM(distinct_values > 1),
+               FROM_UNIXTIME(MIN(epochtimestamp)), FROM_UNIXTIME(MAX(epochtimestamp))
+        FROM ${WORK_TABLE} GROUP BY sensor ORDER BY sensor;
+        SELECT 'example', d.sensor, FROM_UNIXTIME(d.epochtimestamp),
+               (SELECT GROUP_CONCAT(r.measure ORDER BY r.measure SEPARATOR ' / ') FROM raw_measures AS r
+                WHERE r.sensor = d.sensor AND r.epochtimestamp = d.epochtimestamp)
+        FROM ${WORK_TABLE} AS d WHERE d.distinct_values > 1 ORDER BY d.epochtimestamp DESC LIMIT 5") || exit 2
+    seconds=$(printf '%s\n' "${summary}" | awk -F'\t' '$1 == "sensor" { n += $3 } END { print n + 0 }')
+    extra=$(printf '%s\n' "${summary}" | awk -F'\t' '$1 == "sensor" { n += $4 } END { print n + 0 }')
+    different=$(printf '%s\n' "${summary}" | awk -F'\t' '$1 == "sensor" { n += $5 } END { print n + 0 }')
+    if [ "${seconds}" = 0 ]; then
+        echo "  none"
+    else
+        printf '  %-10s %9s  %9s  %9s  %-19s  %s\n' sensor seconds "too many" different first last
+        printf '%s\n' "${summary}" | awk -F'\t' '$1 == "sensor" { printf "  %-10s %9s  %9s  %9s  %-19s  %s\n", $2, $3, $4, $5, $6, $7 }'
+        echo "  ${seconds} seconds measured more than once: ${extra} measures too many," \
+             "${different} of these seconds with different values, e.g.:"
+        printf '%s\n' "${summary}" | awk -F'\t' '$1 == "example" { printf "    %s %s: %s\n", $2, $3, $4 }'
+        if [ "${fix}" = false ]; then
+            problem "duplicated measures: bin/db_check.sh --fix keeps one per sensor and second"
+        fi
     fi
 fi
 
