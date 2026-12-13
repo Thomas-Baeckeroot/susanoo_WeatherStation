@@ -10,8 +10,16 @@
 -- A secondary index, not a primary key (that would rebuild the whole table: hours on the NAS). sensor and
 -- epochtimestamp may be NULL, so InnoDB does not make it the table's clustered index either; ALGORITHM=NOCOPY refuses
 -- to run rather than ever copy or rebuild the table. LOCK=NONE: the collector and the pages keep working while it is
--- built: minutes on the Raspberry Pis, longer on the NAS (17.5 million measures, 64 MB of InnoDB cache, a hard disk):
--- apply it at night there. Measures without time stay possible (NULL is never a duplicate).
+-- built. Measures without time stay possible (NULL is never a duplicate).
+-- A duplicate written while the key is built makes it fail at its very end. On a Raspberry Pi the build saturates
+-- the SD card (34 min for 5.3 million measures on grangette): cron, late, may then start two runs of the collector
+-- together, which measure their sensors in the same second (a first attempt failed so). Meanwhile, run the
+-- collector through flock in its crontab line (flock ~/.susanoo-sync-locks/collector.lock <collector>: a run waits
+-- for the previous one), pause the master's sync of that Pi's values (see db_migrate.sh), run
+-- LOCK_WAIT_TIMEOUT=60 bin/db_migrate.sh, then put the crontab line back. The NAS (no sensor of its own, its copies
+-- serialised by their locks) needs none of that, but its build is long (17.7 million measures, 64 MB of InnoDB cache,
+-- a hard disk): at night, with LOCK_WAIT_TIMEOUT=120 (a long export would else make it fail at its end), not during
+-- the weekly backup.
 ALTER TABLE raw_measures
     ADD UNIQUE INDEX IF NOT EXISTS sensor_epoch_unique (sensor, epochtimestamp),
     ALGORITHM=NOCOPY, LOCK=NONE;
