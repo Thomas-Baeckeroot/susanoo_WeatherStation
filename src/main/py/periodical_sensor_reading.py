@@ -4,7 +4,7 @@
 import contextlib
 import failed_request
 import fcntl
-import hc_sr04_lib_test
+import hc_sr04
 import public_html.db_module as db_module
 import logging
 import measures_store
@@ -84,6 +84,16 @@ def remote_sync_lock(remote_server, sensor_name, unit):
         except BlockingIOError:
             acquired = False
         yield acquired  # released when the file is closed, or by the OS if the process dies
+
+
+def read_local(sensor_name, function, *args):
+    """The value read by function(*args), None (logged as an error) if it fails: one failing sensor (a module or a
+    library missing, a bus error...) must not lose the values of the others."""
+    try:
+        return function(*args)
+    except Exception as err:
+        log.exception("Sensor '{0}': reading failed ({1})".format(sensor_name, err))
+        return None
 
 
 def copy_values_from_server(sensor_dest, remote_server_src, conn_local_dest):
@@ -288,7 +298,9 @@ def main():  # Expected to be called once per minute
         log.warning("Unable to connect to DB to get list of sensors! (no DB)")
 
     values = []
-    for sensor in sensors:
+    # Temperatures first: the speed of sound of a distance sensor comes from them. The query gives no order (by name,
+    # 'WaterRes' would come before 'temp_ext')
+    for sensor in sorted(sensors, key=lambda row: row[6] != "temperature"):
         (sensor_name, sensor_label, decimals, cumulative, unit,
          consolidated, sensor_type, filepath_last, filepath_data) = sensor
         sensor_name = sensor_name.decode('ascii')
@@ -301,7 +313,7 @@ def main():  # Expected to be called once per minute
             # measure = None  # kept as None
 
         elif sensor_type == "CPU_temp":
-            measure = func.value_cpu_temp()
+            measure = read_local(sensor_name, func.value_cpu_temp)
             # start_cpu_fan = __import__("start_cpu_fan")
             # if measure > 40:
             #     start_cpu_fan.start_cpu_fan()
@@ -309,18 +321,19 @@ def main():  # Expected to be called once per minute
             #     start_cpu_fan.stop_cpu_fan()
 
         elif sensor_type == "temperature":
-            temp = func.value_ext_temperature()
-            measure = temp
+            measure = read_local(sensor_name, func.value_ext_temperature)
+            if measure is not None:
+                temp = measure  # for the speed of sound of a distance sensor below
 
         elif sensor_type == "pressure":
-            measure = func.value_sealevelpressure()
+            measure = read_local(sensor_name, func.value_sealevelpressure)
 
         elif sensor_type == "luminosity":
-            measure = func.value_luminosity()
+            measure = read_local(sensor_name, func.value_luminosity)
 
         elif sensor_type == "distance":
-            # Calculate speed (celerity) of sound:
-            measure = hc_sr04_lib_test.measure_distance(temp)
+            # The speed of sound from the temperature, read first (15 °C without a temperature sensor)
+            measure = read_local(sensor_name, hc_sr04.measure_distance, temp)
 
         elif sensor_type == "camera":
             local_camera_name = sensor_name
