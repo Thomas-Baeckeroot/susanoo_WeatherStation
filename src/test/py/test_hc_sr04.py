@@ -104,6 +104,38 @@ class HcSr04Test(unittest.TestCase):
         self.assertAlmostEqual(93, distance, delta=0.05)
         self.assertIn("mean of 17 pings close to their median", logs)
 
+    def test_two_groups_of_echoes_no_value(self):
+        # 10 echoes at 93 cm, 10 at 97 cm: their median, 95, falls between the groups, no ping within 1.5 cm of it.
+        # The level is not known: an error, no value (it used to divide by zero)
+        lengths = [ECHO_93_CM] * 10 + [97 / CM_PER_SECOND] * 10
+        distance, logs = self.measure(FakeGPIO([("echo", 0.009, length) for length in lengths]))
+        self.assertIsNone(distance)
+        self.assertIn("ERROR:hc_sr04:HC-SR04: no distance, 0 pings within 1.5 cm of their median, at least 5 needed"
+                      " (20 valid of 20 pings, dropped: none; p10-p90 4.0 cm)", logs)
+
+    def test_pings_too_scattered_no_value(self):
+        # 20 pings spread 1.2 cm apart: only 2 within 1.5 cm of their median, their mean as imprecise as 2 pings.
+        # An error, no value, as with fewer than MIN_PINGS valid pings
+        lengths = [(84 + 1.2 * i) / CM_PER_SECOND for i in range(20)]
+        distance, logs = self.measure(FakeGPIO([("echo", 0.009, length) for length in lengths]))
+        self.assertIsNone(distance)
+        self.assertIn("ERROR:hc_sr04:HC-SR04: no distance, 2 pings within 1.5 cm of their median, at least 5 needed",
+                      logs)
+        # 5 close pings are enough (15 stray echoes, more than 1.5 cm away on both sides)
+        lengths = [ECHO_93_CM] * 5 + [(88 - i) / CM_PER_SECOND for i in range(8)] + [(98 + i) / CM_PER_SECOND
+                                                                                  for i in range(7)]
+        distance, logs = self.measure(FakeGPIO([("echo", 0.009, length) for length in lengths]))
+        self.assertAlmostEqual(93, distance, delta=0.05)
+        self.assertIn("mean of 5 pings close to their median", logs)
+
+    def test_slow_board_pings_kept(self):
+        # A Pi Zero reads the pin about 3 times slower than a Pi 3 B+ (20 us here): its edges, known within 40 us,
+        # are as precise as the sensor itself, the pings kept
+        gpio = FakeGPIO([("echo", 0.009, ECHO_93_CM)] * 20, read_seconds=20e-6)
+        distance, logs = self.measure(gpio)
+        self.assertAlmostEqual(93, distance, delta=0.4)
+        self.assertIn("20 valid of 20 pings, dropped: none", logs)
+
     def test_dropped_pings_replaced(self):
         pings = [("none",), ("echo", 0.0, ECHO_93_CM),  # no echo; an echo already high when the ping starts
                  ("echo", 0.009, 0.05),  # too long

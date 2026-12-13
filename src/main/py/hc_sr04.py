@@ -12,9 +12,12 @@ measurements of grangette showed (2026-12-13, the empty tank as target):
   before, Bluetin_Echo, then returned the uptime of the Pi as the echo's length: 41 % of its readings, a minute in 10
   without value);
 - under a heavy load, Python may be interrupted while timing an edge: each edge is known within the time between two
-  readings of the pin, a ping whose edges are not known within EDGE_GAP_SECONDS is dropped.
+  readings of the pin, a ping whose edges are not known within EDGE_GAP_SECONDS is dropped;
+- stray echoes: about 1 ping in 8 is more than CLOSE_CM shorter than the median of its measurement (on grangette,
+  around 91 cm), 1 in 80 longer.
 A measurement takes PINGS valid pings (about 1.6 s), at most MAX_ATTEMPTS, and returns the mean of those within
-CLOSE_CM of their median (a few stray echoes left out). No daemon nor library beyond RPi.GPIO.
+CLOSE_CM of their median (the stray echoes left out). None, an error, when fewer than MIN_PINGS are valid or that close
+(two groups of echoes, pings too scattered). No daemon nor library beyond RPi.GPIO.
 
 Kept compatible with Python 3.7 (system python3 of the Raspberry Pis).
 """
@@ -34,14 +37,19 @@ log = logging.getLogger("hc_sr04")
 # BCM numbers of the pins (grangette; see README.md)
 TRIGGER_PIN = 19
 ECHO_PIN = 13
-PINGS = 20  # valid pings of a measurement: +-0.25 cm from one measurement to the next (grangette)
-MIN_PINGS = 5  # fewer valid pings: no measurement (a heavy load: Python misses whole echoes); 5: +-0.5 cm
+PINGS = 20  # valid pings of a measurement: +-0.27 cm from one measurement to the next (grangette's collector)
+# Fewer valid pings (a heavy load: Python misses whole echoes) or fewer within CLOSE_CM of their median (two groups of
+# echoes, pings too scattered): no measurement. The mean of 5 pings: +-0.6 cm (10: +-0.4 cm)
+MIN_PINGS = 5
 MAX_ATTEMPTS = 100  # under a heavy load, many pings are dropped
 PING_INTERVAL_SECONDS = 0.065  # the sensor needs 60 ms between pings
 ECHO_LOW_WAIT_SECONDS = 0.3  # a previous echo still high: waited for, up to this
 RISE_TIMEOUT_SECONDS = 0.03  # grangette's sensor raises its echo about 9 ms after the trigger
 FALL_TIMEOUT_SECONDS = 0.03  # beyond 5 m
-EDGE_GAP_SECONDS = 30e-6  # an edge known less precisely (Python interrupted): ping dropped (30 us = 0.5 cm)
+# An edge known less precisely (Python interrupted): ping dropped. Reading the pin twice takes about 6 us on a Pi 4,
+# 10 us on a Pi 3 B+, 30 us on a Pi Zero; within 100 us, an edge is known within +-0.85 cm, less than the sensor's own
+# noise (about +-1 cm per ping)
+EDGE_GAP_SECONDS = 100e-6
 CLOSE_CM = 1.5
 MAX_DISTANCE_CM = 400  # beyond, the sensor's readings are not reliable
 LOCK_FILE = os.path.join(utils.get_home(), ".susanoo-sync-locks", "hc_sr04.lock")
@@ -99,10 +107,11 @@ def ping(gpio, clock):
 
 
 def summarise(distances):
-    """The mean of the distances within CLOSE_CM of their median."""
+    """(the mean of the distances within CLOSE_CM of their median, their number): (None, 0) when there is none, e.g. two
+    groups of echoes, their median between them."""
     median = statistics.median(distances)
     close = [d for d in distances if abs(d - median) <= CLOSE_CM]
-    return sum(close) / len(close), len(close)
+    return (sum(close) / len(close) if close else None), len(close)
 
 
 @contextlib.contextmanager
@@ -152,9 +161,14 @@ def measure_distance(temp_celsius=15, gpio=None, clock=time.monotonic, sleep=tim
             log.error("HC-SR04: no distance ({0})".format(details))
             return None
         distance, used = summarise(distances)
-        spread = sorted(distances)
-        log.info("HC-SR04: {0:.2f} cm, mean of {1} pings close to their median ({2}; p10-p90 {3:.1f} cm)".format(
-            distance, used, details, spread[len(spread) * 9 // 10] - spread[len(spread) // 10]))
+        ordered = sorted(distances)
+        spread = "p10-p90 {0:.1f} cm".format(ordered[len(ordered) * 9 // 10] - ordered[len(ordered) // 10])
+        if used < MIN_PINGS:  # the level is not known: a mean of so few pings would be stored as any other value
+            log.error("HC-SR04: no distance, {0} pings within {1} cm of their median, at least {2} needed ({3}; {4})"
+                      .format(used, CLOSE_CM, MIN_PINGS, details, spread))
+            return None
+        log.info("HC-SR04: {0:.2f} cm, mean of {1} pings close to their median ({2}; {3})".format(
+            distance, used, details, spread))
         return distance
 
 

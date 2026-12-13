@@ -298,7 +298,9 @@ def main():  # Expected to be called once per minute
         log.warning("Unable to connect to DB to get list of sensors! (no DB)")
 
     values = []
-    for sensor in sensors:
+    # Temperatures first: the speed of sound of a distance sensor comes from them. The query gives no order (by name,
+    # 'WaterRes' would come before 'temp_ext')
+    for sensor in sorted(sensors, key=lambda row: row[6] != "temperature"):
         (sensor_name, sensor_label, decimals, cumulative, unit,
          consolidated, sensor_type, filepath_last, filepath_data) = sensor
         sensor_name = sensor_name.decode('ascii')
@@ -330,7 +332,7 @@ def main():  # Expected to be called once per minute
             measure = read_local(sensor_name, func.value_luminosity)
 
         elif sensor_type == "distance":
-            # The speed of sound from the temperature measured above (15 °C without)
+            # The speed of sound from the temperature, read first (15 °C without a temperature sensor)
             measure = read_local(sensor_name, hc_sr04.measure_distance, temp)
 
         elif sensor_type == "camera":
