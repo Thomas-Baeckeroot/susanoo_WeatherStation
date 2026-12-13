@@ -81,15 +81,21 @@ sensor_rows=$(sql -e "SELECT COUNT(*) FROM sensors") || exit 2
 echo "  sensors: ${sensor_rows} rows, primary key: $([ "${primary_key}" = 0 ] && echo no || echo yes);" \
      "raw_measures: foreign key to sensors: $([ "${foreign_key}" = 0 ] && echo no || echo yes)," \
      "unique key (sensor, second): $([ "${unique_key}" = 0 ] && echo no || echo yes)"
-[ "${primary_key}" = 0 ] && problem "no primary key on sensors (bin/db_migrate.sh adds it: migration 009)"
-[ "${foreign_key}" = 0 ] && problem "no foreign key from raw_measures to sensors (bin/db_migrate.sh adds it: migration 009)"
-[ "${unique_key}" = 0 ] && problem "no unique key (sensor, epochtimestamp) on raw_measures" \
-    "(bin/db_migrate.sh adds it: migration 010, refused while duplicates remain)"
+# The migrations not applied yet: a key that one of them adds is part of that problem, not another one
+status=$(MYSQL="${MYSQL}" "$(dirname "$0")/db_migrate.sh" --status) || exit 2
+pending=$(printf '%s\n' "${status}" | sed -n 's/^pending  *//p')
+missing_key() {  # <migration> <description>: a key missing although its migration is recorded (dropped since?)
+    printf '%s\n' "${pending}" | grep -q "^$1_" ||
+        problem "$2, although migration $1 is recorded as applied: run its file bin/db_migrations/$1_*.sql again"
+}
+[ "${primary_key}" = 0 ] && missing_key 009 "no primary key on sensors"
+[ "${foreign_key}" = 0 ] && missing_key 009 "no foreign key from raw_measures to sensors"
+[ "${unique_key}" = 0 ] && missing_key 010 "no unique key (sensor, epochtimestamp) on raw_measures"
 named_twice=$(sql -e "SELECT CONCAT(name, ' (', COUNT(*), ' rows)') FROM sensors GROUP BY name HAVING COUNT(*) > 1") \
     || exit 2
 [ -n "${named_twice}" ] && problem "sensors named twice in sensors:" ${named_twice}
-pending=$(MYSQL="${MYSQL}" "$(dirname "$0")/db_migrate.sh" --status | grep -c '^pending')
-[ "${pending}" != 0 ] && problem "${pending} migration(s) not applied yet: bin/db_migrate.sh"
+[ -n "${pending}" ] && problem "$(printf '%s\n' "${pending}" | wc -l | tr -d ' ') migration(s) not applied yet:" \
+    ${pending} "(bin/db_migrate.sh)"
 
 echo "== Measures per sensor (reading all of them...)"
 # One read of the index (sensor, epochtimestamp, measure): the table itself is not read

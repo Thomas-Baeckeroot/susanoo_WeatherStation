@@ -13,11 +13,11 @@ inserts (failed_request.py) all go through store(), which first reads the values
   stored, so that nothing is lost;
 each logged as an ERROR, one line per batch with the count and a few examples: each reveals something to improve.
 
-The inserts add ON DUPLICATE KEY UPDATE with no change: once raw_measures has a unique key on (sensor,
-epochtimestamp) (migration 010, planned), a measure stored meanwhile by another session does not make the whole batch
-fail; it is then checked as above. Any other error (database unreachable, a sensor missing from sensors and refused by
-the foreign key) is raised: the caller keeps the measures for later (failed_request.append_measures()), or leaves them
-unsynchronised on the remote.
+The inserts add ON DUPLICATE KEY UPDATE with no change: with the unique key of raw_measures on (sensor,
+epochtimestamp) (migration 010), a measure stored meanwhile by another session does not make the whole batch fail;
+it is then checked as above, by a locking read that sees it. Any other error (database unreachable, a sensor missing
+from sensors and refused by the foreign key) is raised: the caller keeps the measures for later
+(failed_request.append_measures()), or leaves them unsynchronised on the remote.
 
 Kept compatible with Python 3.7 (system python3 of the Raspberry Pis).
 """
@@ -37,6 +37,8 @@ CONFLICTS_HEADER = "logged_at\torigin\tsensor\tepochtimestamp\tlocal_time\tstore
 # Examples of each kind of duplicate in the log line of a batch
 EXAMPLES = 3
 
+SELECT_STORED = ("SELECT epochtimestamp, measure FROM raw_measures"
+                 " WHERE sensor = %s AND epochtimestamp BETWEEN %s AND %s")
 INSERT = ("INSERT INTO raw_measures (epochtimestamp, measure, sensor) VALUES (%s, %s, %s)"
           " ON DUPLICATE KEY UPDATE sensor = sensor")
 
@@ -47,16 +49,16 @@ def local_time(epoch):
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
 
 
-def stored_values(curs, rows):
-    """{(sensor, epoch): [values already stored]} for the seconds of `rows` [(epoch, measure, sensor)]."""
+def stored_values(curs, rows, locking=False):
+    """{(sensor, epoch): [values already stored]} for the seconds of `rows` [(epoch, measure, sensor)]. `locking`: the
+    values committed by now, also by the sessions that committed after this transaction's first read (InnoDB's
+    REPEATABLE READ shows a plain read the snapshot of that first read again)."""
     seconds = {}
     for epoch, measure, sensor in rows:
         seconds.setdefault(sensor, set()).add(epoch)
     stored = {}
     for sensor, epochs in seconds.items():
-        curs.execute("SELECT epochtimestamp, measure FROM raw_measures"
-                     " WHERE sensor = %s AND epochtimestamp BETWEEN %s AND %s",
-                     (sensor, min(epochs), max(epochs)))
+        curs.execute(SELECT_STORED + (" LOCK IN SHARE MODE" if locking else ""), (sensor, min(epochs), max(epochs)))
         for epoch, measure in curs.fetchall():
             if epoch in epochs:
                 stored.setdefault((sensor, epoch), []).append(measure)
@@ -103,7 +105,7 @@ def store(curs, rows, origin, conflicts_file=None):
         inserted = curs.rowcount  # each duplicate key left unchanged counts 0
         if inserted < len(new):
             # Only with a unique key: another session stored some of these seconds since stored_values()
-            stored_now = stored_values(curs, new)
+            stored_now = stored_values(curs, new, locking=True)
             raced = [(epoch, measure, sensor, stored_now.get((sensor, epoch), [])) for (epoch, measure, sensor) in new
                      if measure not in stored_now.get((sensor, epoch), [])]
             stored_meanwhile = len(new) - inserted - len(raced)

@@ -185,12 +185,25 @@ class DbCheckTest(unittest.TestCase):
         report = self.run_script("db_check.sh")
         self.assertEqual(1, report.returncode)
         self.assertIn("measures of sensors missing from sensors: ghost (2)", report.stdout)
-        self.assertIn("no foreign key from raw_measures to sensors", report.stdout)
+        self.assertIn("raw_measures: foreign key to sensors: no", report.stdout)
+        # The missing keys are those of the migrations not applied yet: one problem, not one more per key
+        self.assertIn("2 migration(s) not applied yet: 009_sensor_names_and_keys.sql"
+                      " 010_raw_measures_unique_sensor_second.sql (bin/db_migrate.sh)", report.stdout)
+        self.assertNotIn("no foreign key", report.stdout)
         self.execute("DELETE FROM raw_measures WHERE sensor = 'ghost'")
         result = self.run_script("db_migrate.sh")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("CONSTRAINT `raw_measures_ibfk_1`", self.tables()["raw_measures"])
         self.assertIn("UNIQUE KEY `sensor_epoch_unique`", self.tables()["raw_measures"])
+
+    def test_key_missing_although_its_migration_is_recorded(self):
+        # Dropped by hand after the migration: bin/db_migrate.sh would not add it again, the report says what to do
+        self.execute("ALTER TABLE raw_measures DROP INDEX sensor_epoch_unique")
+        result = self.run_script("db_check.sh")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("no unique key (sensor, epochtimestamp) on raw_measures, although migration 010 is recorded as"
+                      " applied: run its file bin/db_migrations/010_*.sql again", result.stdout)
+        self.assertNotIn("not applied yet", result.stdout)
 
     def duplicates(self):
         """Seconds measured twice or more, as the master's synchronisation could copy them again (on a station before
@@ -212,7 +225,8 @@ class DbCheckTest(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("measures of sensors missing from sensors: ghost (2)", result.stdout)
         self.assertIn("unique key (sensor, second): no", result.stdout)
-        self.assertIn("no unique key (sensor, epochtimestamp) on raw_measures", result.stdout)
+        self.assertIn("1 migration(s) not applied yet: 010_raw_measures_unique_sensor_second.sql (bin/db_migrate.sh)",
+                      result.stdout)
         self.assertIn("1 without time, 0 before 2000, 1 more than an hour in the future", result.stdout)
         self.assertIn("3 seconds measured more than once: 4 measures too many,"
                       " 1 of these seconds with different values", result.stdout)
@@ -226,7 +240,7 @@ class DbCheckTest(unittest.TestCase):
         result = self.run_script("db_check.sh", "--fix", BATCH="2", PAUSE="0.1")  # several transactions, paused
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("4 measures removed, 1 seconds now with the average of their values", result.stdout)
-        self.assertIn("2 problem(s) left", result.stdout)  # the migration 010 and its key: bin/db_migrate.sh now
+        self.assertIn("1 problem(s) left", result.stdout)  # the migration 010 (its key): bin/db_migrate.sh now
         self.assertEqual([("cpu", NOW - 180, 40.0, 1), ("cpu", NOW - 120, 41.0, 0),
                           ("temp", NOW - 300, 1.5, 0), ("temp", NOW - 240, 11.0, 1), ("temp", NOW - 120, 1.7, 0)],
                          self.measures())

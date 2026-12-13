@@ -46,7 +46,7 @@ class FakeCursor:
 
     def execute(self, sql, params=()):
         sql % tuple("x" for _ in params)  # the query must survive pymysql's % formatting
-        if sql != SELECT:
+        if sql not in (SELECT, SELECT + " LOCK IN SHARE MODE"):
             self.table.other_requests.append(sql)
             return
         sensor, first, last = params
@@ -313,9 +313,9 @@ class MariaDBTest(Files):
         real = measures_store.stored_values
         reads = []
 
-        def read_before_the_other_session(curs, rows):  # its first read sees nothing yet
+        def read_before_the_other_session(curs, rows, **options):  # its first read sees nothing yet
             reads.append(rows)
-            return {} if len(reads) == 1 else real(curs, rows)
+            return {} if len(reads) == 1 else real(curs, rows, **options)
         measures_store.stored_values = read_before_the_other_session
         try:
             with self.assertLogs("measures_store", level="ERROR") as logs:
@@ -327,6 +327,43 @@ class MariaDBTest(Files):
         self.assertEqual((1, 1, 1), stored)
         self.assertEqual([(T, 2.0, "temp"), (T + 60, 1.6, "temp"), (T + 120, 1.7, "temp")], self.rows("nas"))
         self.assertEqual(["temp", str(T), local(T), "2.0", "1.5"], self.conflict_lines()[1][2:])
+        self.assertIn("2 measure(s) stored meanwhile by another session (1 with another value", logs.output[0])
+
+    def test_stored_meanwhile_by_another_connection(self):
+        # Migration 010 and two connections, as two runs of the collector storing the same seconds: the other one
+        # commits after the first read of store(), which took the snapshot of its transaction. After the insert, its
+        # values must be seen: the same value as stored meanwhile, another one as a conflict with it (InnoDB's
+        # REPEATABLE READ shows a plain read that snapshot again: both would be conflicts with nothing stored)
+        import pymysql
+        conn, database = self.connections["nas"]
+        with open(os.path.join(MIGRATIONS, MIGRATION_010), encoding="utf-8") as source:
+            conn.cursor().execute(source.read())
+        conn.commit()
+        host, port, user, password = SETTINGS.split(":", 3)
+        other = pymysql.connect(host=host, port=int(port), user=user, password=password, database=database)
+        real = measures_store.stored_values
+        reads = []
+
+        def read_then_the_other_connection_stores(curs, rows, **options):
+            values = real(curs, rows, **options)
+            reads.append(rows)
+            if len(reads) == 1:
+                other.cursor().executemany("INSERT INTO raw_measures (epochtimestamp, measure, sensor)"
+                                           " VALUES (%s, %s, %s)", [(T, 1.5, "temp"), (T + 60, 1.9, "temp")])
+                other.commit()
+            return values
+        measures_store.stored_values = read_then_the_other_connection_stores
+        try:
+            with self.assertLogs("measures_store", level="ERROR") as logs:
+                stored = measures_store.store(conn.cursor(), [(T, 1.5, "temp"), (T + 60, 1.6, "temp"),
+                                                              (T + 120, 1.7, "temp")], "collector")
+            conn.commit()
+        finally:
+            measures_store.stored_values = real
+            other.close()
+        self.assertEqual((1, 1, 1), stored)
+        self.assertEqual([(T, 1.5, "temp"), (T + 60, 1.9, "temp"), (T + 120, 1.7, "temp")], self.rows("nas"))
+        self.assertEqual(["temp", str(T + 60), local(T + 60), "1.9", "1.6"], self.conflict_lines()[1][2:])
         self.assertIn("2 measure(s) stored meanwhile by another session (1 with another value", logs.output[0])
 
     def test_copy_from_a_remote_never_loses_nor_duplicates(self):

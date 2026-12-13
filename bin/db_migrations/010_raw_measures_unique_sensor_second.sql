@@ -7,6 +7,8 @@
 -- Refused while duplicates remain (MariaDB: "Duplicate entry '<sensor>-<second>' for key 'sensor_epoch_unique'"):
 -- bin/db_check.sh lists them, bin/db_check.sh --fix keeps one measure per sensor and second; then re-run
 -- bin/db_migrate.sh.
+-- It overlaps sensor_epoch_measure (003), which the graphs and the export read alone because it holds the measure:
+-- a unique key cannot hold it, so both are kept (one more index updated by each insert, a few a minute).
 -- A secondary index, not a primary key (that would rebuild the whole table: hours on the NAS). sensor and
 -- epochtimestamp may be NULL, so InnoDB does not make it the table's clustered index either; ALGORITHM=NOCOPY refuses
 -- to run rather than ever copy or rebuild the table. LOCK=NONE: the collector and the pages keep working while it is
