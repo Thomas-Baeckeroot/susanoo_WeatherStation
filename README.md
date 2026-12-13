@@ -70,7 +70,9 @@ in the scripts (constants at their top) or in table *sensors* of the database: e
 |                     |                    GND  | `39`| `40`|**GPIO 21** / PCM > DOUT | Shutdown btn (in) |
 
 
-The distance sensor (HC-SR04, level of the rainwater tank) is read by `hc_sr04_lib_test.py`.
+The distance sensor (HC-SR04, level of the rainwater tank) is read by `src/main/py/hc_sr04.py` (RPi.GPIO, the mean of 20 pings).
+The speed of sound depends on the air's temperature: without a temperature sensor on the station, 15 °C is assumed
+(at 1 m, up to about 2.7 cm off between 0 and 30 °C).
 
 # Licence
 

@@ -1,5 +1,13 @@
 # Sourced by the DB scripts (backup.sh, db_migrate.sh): reads the [DATABASE] section of the config,
 # as the Python code does, and writes the credentials to a private MariaDB option file.
+# A scheduled task may run the script with the HOME of another user, or none (Synology's Task Scheduler is started
+# by root's cron): then the home of the user running it, from the user database, for its config and its files
+if [ -z "${SUSANOO_CONFIG}" ] && [ ! -r "${HOME}/.config/susanoo_WeatherStation.conf" ]; then
+    user_home=$(eval echo "~$(id -un)")
+    if [ -r "${user_home}/.config/susanoo_WeatherStation.conf" ]; then
+        export HOME="${user_home}"
+    fi
+fi
 CONFIG_FILE="${SUSANOO_CONFIG:-${HOME}/.config/susanoo_WeatherStation.conf}"
 
 # Prints the value of a key (case-insensitive, like Python's configparser) from the [DATABASE] section.

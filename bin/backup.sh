@@ -3,6 +3,8 @@
 # Run it as the data-collector user (meteo on the NAS; in a Synology scheduled task, set User = meteo, not the
 # default root): it reads that user's config (~/.config/susanoo_WeatherStation.conf, or SUSANOO_CONFIG).
 # Dump goes to [DATABASE] BackupFolder of the config, by default the home folder (= /volume1/homes/meteo on the NAS)
+# The dump readable by all (no sensitive data), changed by this user only, whatever the umask of a scheduled task
+umask 022
 DATE=$(date +"%Y-%m-%d")
 
 . "$(dirname "$0")/db_config.sh"
