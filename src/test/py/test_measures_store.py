@@ -16,6 +16,8 @@ import measures_store  # noqa: E402
 
 REPOSITORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
 SETTINGS = os.environ.get("SUSANOO_TEST_MARIADB")
+MIGRATIONS = os.path.join(REPOSITORY, "bin", "db_migrations")
+MIGRATION_010 = "010_raw_measures_unique_sensor_second.sql"
 T = 1796770740  # a minute of 2026-12-09
 SELECT = ("SELECT epochtimestamp, measure FROM raw_measures"
           " WHERE sensor = %s AND epochtimestamp BETWEEN %s AND %s")
@@ -247,7 +249,8 @@ class FailedRequestTest(Files):
 @unittest.skipUnless(SETTINGS, "needs SUSANOO_TEST_MARIADB=host:port:user:password")
 class MariaDBTest(Files):
     """store() and copy_new_measures() run by MariaDB: databases created as new stations (the tables, the
-    migrations), one for a Raspberry Pi, one for the NAS, dropped afterwards."""
+    migrations), one for a Raspberry Pi, one for the NAS, dropped afterwards. Without the unique key of the migration
+    010, as before it (two measures of a second possible): the tests that need it add it."""
 
     def setUp(self):
         super().setUp()
@@ -263,8 +266,7 @@ class MariaDBTest(Files):
             curs.execute("CREATE DATABASE " + database)
             conn.select_db(database)
             paths = [os.path.join(REPOSITORY, "bin", "db_initialization1_tables.sql")] + sorted(
-                os.path.join(REPOSITORY, "bin", "db_migrations", name)
-                for name in os.listdir(os.path.join(REPOSITORY, "bin", "db_migrations")))
+                os.path.join(MIGRATIONS, name) for name in os.listdir(MIGRATIONS) if name != MIGRATION_010)
             for path in paths:
                 with open(path, encoding="utf-8") as source:
                     curs.execute(source.read())
@@ -304,7 +306,8 @@ class MariaDBTest(Files):
     def test_store_with_the_unique_key_of_migration_010(self):
         # The key refuses a second second; ON DUPLICATE KEY UPDATE with no change makes it skip it, not fail
         conn = self.connections["nas"][0]
-        conn.cursor().execute("ALTER TABLE raw_measures ADD UNIQUE KEY sensor_second (sensor, epochtimestamp)")
+        with open(os.path.join(MIGRATIONS, MIGRATION_010), encoding="utf-8") as source:
+            conn.cursor().execute(source.read())
         measures_store.store(conn.cursor(), [(T, 2.0, "temp"), (T + 60, 1.6, "temp")], "other session")
         conn.commit()
         real = measures_store.stored_values

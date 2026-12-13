@@ -26,9 +26,9 @@ erDiagram
         VARCHAR(32) home_group "008"
     }
     raw_measures {
-        INTEGER epochtimestamp "seconds since 1970-01-01 UTC"
+        INTEGER epochtimestamp UK "seconds since 1970-01-01 UTC"
         REAL measure
-        VARBINARY(10) sensor FK
+        VARBINARY(10) sensor FK, UK "one measure per sensor and second (010)"
         BOOLEAN synchronised "copied by the master"
     }
     captures {
@@ -60,7 +60,7 @@ erDiagram
     }
 ```
 
-The numbers 004 to 008 are the migrations that added the columns; 009 made the sensor names 10 bytes long and added the primary key of `sensors` and the foreign key of `raw_measures` where they were missing.
+The numbers 004 to 008 are the migrations that added the columns; 009 made the sensor names 10 bytes long and added the primary key of `sensors` and the foreign key of `raw_measures` where they were missing; 010 added the unique key `(sensor, epochtimestamp)` of `raw_measures`.
 
 ## Tables
 
@@ -68,7 +68,8 @@ The numbers 004 to 008 are the migrations that added the columns; 009 made the s
   - `sensor_type`: how the data collector reads it, e.g. `temperature`, `camera`, `remote:<address>` (copied from another station), `weatherlink:<station>:<field>` (a Davis station read from the WeatherLink cloud).
   - `priority`: order of the home page's tiles, the higher the first. Above 70 in bold, a group whose sensors are all below 35 folded, hidden at 10 or below.
   - The `graph_*` columns: how the graphs draw it (smallest height of the scale, background colour bands, directions as dots, bottom and top of the scale). `home_group`: its group on the home page (`outdoor`, `sun`, `wind`, `rain`, `technical` or any other name).
-- **`raw_measures`**: every measure (one a minute per sensor of a Raspberry Pi, one per record of the WeatherLink cloud: every 15 minutes with a free subscription), all the history kept: 17.6 million rows on the NAS for 2020 to 2026, one per sensor and second. Before storing a measure, the collector reads the values already stored at its second (`src/main/py/measures_store.py`): the same value is not stored again, another value is kept in `~/meteo/conflicting_measures.tsv`, both logged as errors. The pages reduce them in SQL when they read them (averages per pixel column of a graph, per line of an export). Indexes:
+- **`raw_measures`**: every measure (one a minute per sensor of a Raspberry Pi, one per record of the WeatherLink cloud: every 15 minutes with a free subscription), all the history kept: 17.6 million rows on the NAS for 2020 to 2026, one per sensor and second: the unique key of the migration 010 refuses a second one, whatever writes it. Before storing a measure, the collector reads the values already stored at its second (`src/main/py/measures_store.py`): the same value is not stored again, another value is kept in `~/meteo/conflicting_measures.tsv`, both logged as errors. The pages reduce them in SQL when they read them (averages per pixel column of a graph, per line of an export). Indexes:
+  - `sensor_epoch_unique (sensor, epochtimestamp)` (010): unique. A secondary index: the table has no primary key (adding one would rebuild it, hours on the NAS), and `sensor` and `epochtimestamp` may be NULL (a measure without time is never a duplicate);
   - `epoch_bindex (epochtimestamp)`;
   - `sensor_sync_epoch (sensor, synchronised, epochtimestamp)` (002): the rows a master has not copied yet;
   - `sensor_epoch_measure (sensor, epochtimestamp, measure)` (003): the graphs and the export read this index only, not the table.
@@ -82,7 +83,7 @@ The numbers 004 to 008 are the migrations that added the columns; 009 made the s
 `bin/db_check.sh`, run as the data-collector user, reports without changing anything:
 - the keys of the tables and the migrations not applied yet;
 - the measures of each sensor: of sensors missing from `sensors`, without time, before 2000 or in the future;
-- the duplicates: a sensor measured more than once in the same second.
+- the duplicates: a sensor measured more than once in the same second (not searched once the unique key of the migration 010 makes them impossible).
 
 `bin/db_check.sh --fix` then keeps one measure per sensor and second: the value of identical duplicates, the average of different ones, whose rows it first writes to `~/db_check_merged_<date>.tsv`.
 
@@ -97,5 +98,7 @@ Run on 2026-12-09, before the migration 009 gave the stations the same tables. O
 - **NAS:** its synchronisation had copied again measures of the Raspberry Pis (none since 2026-11-27). There, the merge took 96 minutes (with `PAUSE=2`) and the migration 009 31 minutes (an index rebuild on MariaDB 10.11), the pages slow meanwhile.
 - **tilleul:** around its daily restart (07:04).
 - **Different values:** some include a faulty reading (e.g. 630.69 and 1087.68 hPa in the same second), whose average is no more plausible.
+
+Run again on 2026-12-13, before the migration 010, the collectors of the three stations storing through `measures_store.py`: keys aligned, no duplicate (NAS: 17.7 million measures, 11 minutes; grangette: 5.3 million, 1 minute; tilleul: 3.0 million, 51 seconds).
 
 The NAS also has a view `raw_measures_last` that nothing uses.
