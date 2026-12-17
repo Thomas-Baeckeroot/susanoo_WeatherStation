@@ -15,7 +15,9 @@ printf -- "\n\n*** APT-install for Python 3... ***\n"
 if [ "$package_tool_ok" = true ]
 then
   printf -- "\nAdministrator password is required for some actions: installing necessary package on system, creating venv, ...\n"
-	sudo apt install -y python3 python3-dev
+	# The C compiler and Python's headers: RPi.GPIO is compiled when it is installed (no ready-made package for a
+	# 64-bit Raspberry Pi OS)
+	sudo apt-get install -y python3 python3-dev gcc
 else
 	if ! command -v python3 &> /dev/null
 	then
@@ -32,8 +34,8 @@ printf -- "(administrator/sudo password may be required)\n"
 # [sudo] python3 /tmp/get-pip.py
 if [ "$package_tool_ok" = true ]
 then
-	sudo apt install -y python3-pip
-	sudo apt install -y python3-venv
+	sudo apt-get install -y python3-pip
+	sudo apt-get install -y python3-venv
 else
 	sudo python3 -m ensurepip
 	sudo python3 -m pip install --upgrade pip
@@ -45,7 +47,12 @@ sudo "${SCRIPT_DIR}/install_python_venv_and_libs.sh" "${PY_VENV}"
 # sudo sh -c ./install_python_venv_and_libs.sh
 
 printf -- "\n\n*** Install Python3 camera module... ***\n"
-apt_install_or_skip python3-picamera
+# picamera only exists for the older Raspberry Pi OS (Bullseye and before, 32-bit). Elsewhere, the station works
+# without its camera (its pictures fail): said, not an error.
+if [ "${package_tool_ok}" = true ] && ! sudo apt-get install -y python3-picamera; then
+  printf -- "WARNING: python3-picamera could not be installed (no such package on Raspberry Pi OS Bookworm and\n"
+  printf -- "later): the camera is not supported there yet. The sensors and the web site work.\n"
+fi
 
 # Executed on dev machine / includes GitHub projet:
 # mkdir -p ~/workspace/meteo/src/lib

@@ -95,6 +95,11 @@ INSTALL_USER=$(ask_with_default "or press ENTER for default" "$(whoami)")
 printf -- "\n"
 PY_VENV=$(ask_with_default "Inform Python virtual environment path or press ENTER for default" "/usr/local/share/susanoo-py-venv")
 
+# Written into commands, a systemd unit and SQL below
+for name in "${WEB_USER}" "${INSTALL_USER}"; do
+  [[ "${name}" =~ ^[a-z_][a-z0-9_-]*$ ]] || fail "Invalid user name: '${name}'"
+done
+
 # Test if the 'apt' package tool is available on running system:
 package_tool_ok=true  # used later in install_python.sh
 if ! command -v apt &> /dev/null
@@ -104,6 +109,10 @@ then
 	# Below variable package_tool_ok is used later in install_python.sh
 	# shellcheck disable=SC2034
 	package_tool_ok=false
+else
+	# The lists of packages first: missing on a fresh system, or too old (its packages since replaced)
+	printf -- "Updating the lists of packages (apt-get update)...\n"
+	sudo apt-get update
 fi
 
 source "${SCRIPT_DIR}/install_python.sh"
@@ -115,15 +124,17 @@ source "${SCRIPT_DIR}/install_python.sh"
 # - add git package
 # command should be 'synopkg install_from_server py3k', 'synopkg install_from_server MariaDB10'
 
-printf -- "Installing MariaDB (database server and required Connector-C, etc...)...\n"
+printf -- "Installing MariaDB (database server)...\n"
 apt_install_or_skip mariadb-server
-apt_install_or_skip libmariadb-dev
 
 printf -- "\n\n*** APT installs for:... ***\n"
 printf -- "- gpac to get 'MP4Box' command for webcam video captures\n"
 # As detailed https://www.raspberrypi.org/documentation/usage/camera/raspicam/raspivid.md
 printf -- "Installing multimedia...\n"
-apt_install_or_skip gpac
+# Only the camera trap's videos need it (video_capture_on_motion.py): not in Debian 13 "trixie", said, not an error
+if [ "${package_tool_ok}" = true ] && ! sudo apt-get install -y gpac; then
+  printf -- "WARNING: gpac (MP4Box) could not be installed: only the videos of the camera trap need it.\n"
+fi
 
 ## Also useful for developing from ssh command-line:
 # sudo apt install vim vim-addon-manager
@@ -137,7 +148,7 @@ apt_install_or_skip gpac
 ## git clone https://github.com/klen/python-mode.git
 
 printf -- "\n\n*** Create folder where images will be saved... ***\n"
-mkdir -p "${HOME}/meteo/captures/"
+mkdir -p "${SCRIPT_DIR}/captures/"
 
 # Executed on dev machine / includes GitHub project:
 # mkdir -p ~/workspace/meteo/src/lib
@@ -248,24 +259,77 @@ printf -- "collector user here (e.g. ~meteo/.ssh/id_rsa.pub on the NAS), then ru
 printf -- "$ sudo FROM=<master's address> %s/bin/create_capture_sync_account.sh <that key file>\n\n" "${SCRIPT_DIR}"
 
 
-printf -- "\n\n*** Setup startup to launch Web server... ***\n"
-# get location of '/etc/rc.d' for this system:
-init_script_folder=$(get_init_script_folder)
-if [ "${init_script_folder}" = "${UNKNOWN_LOCATION_ERROR}" ]; then
-  printf -- "Initialization script folder not found. Please install manually.\n"
-  read -r -p "Press Enter to continue..."
+printf -- "\n\n*** Start of the web server at boot... ***\n"
+# Its home folder, from the user database (create_server_pages.sh made its web root there)
+WEB_HOME=$(getent passwd "${WEB_USER}" | cut -d: -f6)
+WEB_HOME="${WEB_HOME:-${HOME}/../${WEB_USER}}"
+WEB_COMMAND="${PY_VENV}/bin/python3 ${SCRIPT_DIR}/src/main/py/server3.py"
+# A systemd service (Raspberry Pi OS, Debian...): started at boot after the database, started again if it stops. It runs
+# the server as ${WEB_USER} directly: root runs nothing of this repository, which the collector user can change.
+function web_service_unit() {
+  cat << EOF
+[Unit]
+Description=Susanoo weather station: web server
+# The pages read the database: started after it, when it runs on this computer
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+User=${WEB_USER}
+WorkingDirectory=${WEB_HOME}/public_html
+Environment=PYTHONUNBUFFERED=1
+# Its output goes to its log, opened by the shell run as ${WEB_USER}: never by root in a folder that ${WEB_USER}
+# controls (a link planted there would make root write to any file)
+ExecStart=/bin/sh -c 'exec ${WEB_COMMAND} >> ${WEB_HOME}/susanoo-web.log 2>&1'
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+if [ ! -d /run/systemd/system ]; then
+  printf -- "No systemd here: start the web server at boot yourself, as %s, from %s/public_html:\n" "${WEB_USER}" "${WEB_HOME}"
+  printf -- "  %s\n" "${WEB_COMMAND}"
+  printf -- "(on a Synology NAS: bin/susanoo_WeatherStation_startWebServer.sh, an rc.d script)\n"
+elif ! [[ "${PY_VENV}${SCRIPT_DIR}${WEB_HOME}" =~ ^[A-Za-z0-9_./-]+$ ]]; then
+  # Written as they are into the unit (systemd reads spaces, quotes, '%' and '$' in its own ways)
+  printf -- "A path holds spaces or special characters: no systemd service. Start the web server at boot yourself,\n"
+  printf -- "as %s, from %s/public_html: %s\n" "${WEB_USER}" "${WEB_HOME}" "${WEB_COMMAND}"
+elif ask_confirmation "Start the web server at boot (systemd service ${WEB_SERVICE})?" "yes"; then
+  web_service_unit | sudo tee "/etc/systemd/system/${WEB_SERVICE}" > /dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now "${WEB_SERVICE}"
+  printf -- "Web server started (sudo systemctl status %s), its log: %s/susanoo-web.log\n" "${WEB_SERVICE}" "${WEB_HOME}"
+fi
+
+printf -- "\n\n*** Reading of the sensors every minute (cron)... ***\n"
+COLLECTOR_COMMAND="${PY_VENV}/bin/python3 ${SCRIPT_DIR}/src/main/py/periodical_sensor_reading.py >> ${HOME}/susanoo-data.log 2>&1"
+CLEANUP_COMMAND="${SCRIPT_DIR}/bin/remove-oldest-captures.sh >> ${HOME}/susanoo-data.log 2>&1"
+if [ "${INSTALL_USER}" != "$(whoami)" ]; then
+  printf -- "Add these lines to the crontab of %s (sudo crontab -u %s -e):\n" "${INSTALL_USER}" "${INSTALL_USER}"
+  printf -- "* * * * *  %s\n0 0 * * *  %s\n" "${COLLECTOR_COMMAND}" "${CLEANUP_COMMAND}"
 else
-  if ask_confirmation "Should we make web server launched at startup?" "yes"; then
-    # The init_script_folder exists
-    # cp "${SCRIPT_DIR}/susanoo_WeatherStation_startWebServer.sh /usr/local/etc/rc.d/weatherStationWeb.sh
-    # FIXME For some systems (like Synology NAS) scripts launched at startup are in folder /usr/local/etc/rc.d/
-    # A copy owned by root, never a link to this repository: root runs it at boot, and the collector user (owner
-    # of the repository) could otherwise run anything as root. Copy it again by hand after it changes.
-    sudo cp "${SCRIPT_DIR}/bin/susanoo_WeatherStation_startWebServer.sh" "/etc/init.d/weatherStationWeb.sh"
-    sudo chmod +x "/etc/init.d/weatherStationWeb.sh"
-    sudo ln -s "/etc/init.d/weatherStationWeb.sh" "/etc/rc3.d/weatherStationWeb.sh"
-    printf -- "Web server will be launched at restart.\n"
-    read -r -p "Press Enter to continue..."
+  current_crontab=$(crontab -l 2> /dev/null || true)
+  new_lines=""
+  if printf -- "%s\n" "${current_crontab}" | grep -q -F "/src/main/py/periodical_sensor_reading.py"; then
+    printf -- "The crontab of %s already reads the sensors.\n" "${INSTALL_USER}"
+  elif ask_confirmation "Read the sensors every minute (a line added to the crontab of ${INSTALL_USER})?" "yes"; then
+    new_lines+="* * * * *  ${COLLECTOR_COMMAND}"$'\n'
+  fi
+  if printf -- "%s\n" "${current_crontab}" | grep -q -F "/bin/remove-oldest-captures.sh"; then
+    printf -- "The crontab of %s already removes the oldest pictures.\n" "${INSTALL_USER}"
+  elif ask_confirmation "With a camera: every night, delete its oldest pictures while the disk is more than 80% full?" "yes"; then
+    new_lines+="0 0 * * *  ${CLEANUP_COMMAND}"$'\n'
+  fi
+  if [ -n "${new_lines}" ]; then
+    if [ -n "${current_crontab}" ]; then
+      printf -- "%s\n%s" "${current_crontab}" "${new_lines}" | crontab -
+    else
+      printf -- "%s" "${new_lines}" | crontab -
+    fi
+    printf -- "Crontab of %s (crontab -e to change it):\n" "${INSTALL_USER}"
+    crontab -l
   fi
 fi
 
@@ -274,36 +338,37 @@ cat << EOF
 
 ****************************************************************
 *** INSTRUCTIONS TO MANUALLY FINISH THE INSTALLATION PROCESS ***
-***  (all steps not yet automated but it should be easy...)  ***
 ****************************************************************
 
--
-Add below line to crontab of user '\''${INSTALL_USER}'\'' by executing '\''crontab -e'\'':
-* * * * *  ${PY_VENV}/bin/python3 ${HOME}/meteo/src/main/py/periodical_sensor_reading.py >> ${HOME}/susanoo-data.log 2>&1
--
-If user can be specified in your OS (other than Raspbian):
-* * * * *  ${INSTALL_USER}    ${PY_VENV}/bin/python3 "${HOME}/meteo/src/main/py/periodical_sensor_reading.py" >> "${HOME}/susanoo-data.log" 2>&1
+- The sensors of the station: the table 'sensors' of the database lists them, with how each one is read
+  (sensor_type; 'ignored': not read) and its place on the home page (priority; 10 or less: not shown). A new
+  station only reads its CPU temperature; e.g. for a BMP085 / BMP180 (temperature and pressure):
+    sudo mariadb ${DB_NAME:-weather_station}
+    > UPDATE sensors SET sensor_type = 'temperature', priority = 90 WHERE name = 'temp_ext';
+    > UPDATE sensors SET sensor_type = 'pressure', priority = 80 WHERE name = 'pressure';
+  The other sensors: see ${SCRIPT_DIR}/bin/db_initialization2_data.sql. Their settings (GPIO pins, altitude,
+  cameras...) are in ${COLLECTOR_CONFIG}.
 
+- The web site: http://<address of this station>:8080/ (WebServerPort of the web server's config:
+  ${WEB_HOME}/.config/susanoo_WeatherStation.conf, with its language and title).
 
-As admin, add below lines at the end of /etc/rc.local, before last '\''exit 0'\'':
+- To update the station later: ${SCRIPT_DIR}/update.sh
+
+- Optional, as admin, at the end of /etc/rc.local, before its last 'exit 0' (watchdog LED and shutdown button, camera
+  trap, WiFi always on):
 $ sudo vi /etc/rc.local
 [...]
 # Watchdog (only used for optional visible LED and possibility of shutting down the Raspberry Pi with button).
 # It runs as root (shutdown): from root-owned copies and the system python (python3-rpi.gpio), never from
 # this repository nor the venv, which the collector user can change. Copied once, and after each update of
-# watchdog_gpio.py or utils.py:
+# watchdog_gpio.py or utils.py (update.sh tells):
 #   sudo install -d -o root -g root -m 755 /usr/local/lib/susanoo
-#   sudo install -o root -g root -m 644 ${HOME}/meteo/src/main/py/watchdog_gpio.py ${HOME}/meteo/src/main/py/utils.py /usr/local/lib/susanoo/
+#   sudo install -o root -g root -m 644 ${SCRIPT_DIR}/src/main/py/watchdog_gpio.py ${SCRIPT_DIR}/src/main/py/utils.py /usr/local/lib/susanoo/
 # (its config, [GPIO] section, is then root's: /root/.config/susanoo_WeatherStation.conf)
 nohup -- /usr/bin/python3 -E -s -u /usr/local/lib/susanoo/watchdog_gpio.py >> /var/log/watchdog_gpio.log 2>&1 &
 
 # Camera trap:
-sudo su - ${INSTALL_USER} --command \"nohup -- ${PY_VENV}/bin/python3 ${HOME}/meteo/src/main/py/video_capture_on_motion.py >> ${HOME}/meteo/video.log 2>&1\" &
-
-# Webserver: (on a Synology NAS, it should be in /usr/local/etc/rc.d/weatherStationWeb.sh)
-# (${WEB_USER} has no login shell: 'sudo -u', not 'su -')
-sudo -H -u ${WEB_USER} sh -c "cd ${HOME}/../${WEB_USER}/public_html && nohup -- ${PY_VENV}/bin/python3 ${HOME}/meteo/src/main/py/server3.py >> ${HOME}/../${WEB_USER}/susanoo-web.log 2>&1" &
-
+sudo su - ${INSTALL_USER} --command "nohup -- ${PY_VENV}/bin/python3 ${SCRIPT_DIR}/src/main/py/video_capture_on_motion.py >> ${SCRIPT_DIR}/video.log 2>&1" &
 
 # Required to keep WiFi always on:
 sleep 30 && sudo iw dev wlan0 set power_save off &

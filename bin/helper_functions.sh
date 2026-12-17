@@ -10,14 +10,18 @@ function fail {
 
 function apt_install_or_skip {
   # Usage:
-	# apt_install_or_skip "modules pack1 and pack2" mod_pack1 mod_pack2
-	if [ "${package_tool_ok}" = true ]
-	then
-		printf -- "Installing %s...\n" "$1"
-		sudo apt install -y ${@:2}
-	else
-		printf -- "Skipping %s.\n" "$1"
-	fi
+  #   apt_install_or_skip package                                  (e.g. apt_install_or_skip mariadb-server)
+  #   apt_install_or_skip "modules pack1 and pack2" mod_pack1 mod_pack2
+  # A package that apt cannot install stops the scripts (set -e): never a missing database later on.
+  local packages=("${@:2}")
+  [ "${#packages[@]}" -eq 0 ] && packages=("$1")
+  if [ "${package_tool_ok}" = true ]
+  then
+    printf -- "Installing %s...\n" "$1"
+    sudo apt-get install -y "${packages[@]}"
+  else
+    printf -- "Skipping %s.\n" "$1"
+  fi
 }
 
 # Function to ask for a value with a default
@@ -92,20 +96,6 @@ sql_set_account_password() {
     "SET @password = NULL;"
 }
 
-UNKNOWN_LOCATION_ERROR="Unknown location for init scripts"
-get_init_script_folder() {
-    if [ -d /etc/rc.d ]; then
-        echo "/etc/rc.d"
-    elif [ -d /usr/local/etc/rc.d ]; then
-        echo "/usr/local/etc/rc.d"
-    elif [ -d /etc/init.d ]; then
-        echo "/etc/init.d"
-    elif [ -f /etc/rc.local ]; then
-        echo "/etc/rc.local"
-    elif [ -d /etc/systemd/system ]; then
-        echo "/etc/systemd/system"
-    else
-        echo "${UNKNOWN_LOCATION_ERROR}"
-    fi
-}
+# The systemd service of the web server, created by install.sh (Raspberry Pi OS, Debian...)
+WEB_SERVICE="susanoo-web.service"
 

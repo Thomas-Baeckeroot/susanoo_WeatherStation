@@ -18,9 +18,14 @@ if [ ! -d "${BACKUP_DIR}" ] || [ ! -w "${BACKUP_DIR}" ]; then
 fi
 DUMP_FILE="${BACKUP_DIR}/mysqldump_${DBNAME}_${DATE}.sql"
 MYSQLDUMP="${MYSQLDUMP:-mysqldump}"
-# Synology's MariaDB package client is not always in PATH (as in db_migrate.sh)
-if ! command -v "${MYSQLDUMP}" > /dev/null && [ -x /usr/local/mariadb10/bin/mysqldump ]; then
-    MYSQLDUMP=/usr/local/mariadb10/bin/mysqldump
+# Synology's MariaDB package client is not always in PATH (as in db_migrate.sh); recent MariaDB packages may only
+# have 'mariadb-dump'
+if ! command -v "${MYSQLDUMP}" > /dev/null; then
+    if [ -x /usr/local/mariadb10/bin/mysqldump ]; then
+        MYSQLDUMP=/usr/local/mariadb10/bin/mysqldump
+    elif command -v mariadb-dump > /dev/null; then
+        MYSQLDUMP=mariadb-dump
+    fi
 fi
 
 # Option --show-progress-size not available yet on mysqldump v10.19
