@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 # This script should be launched at startup with:
-# python ~/meteo/src/main/py/start_cpu_fan.py
+# python <repository>/src/main/py/start_cpu_fan.py
 # TODO Rename file to cpu_fan.py only
 
 import RPi.GPIO as GPIO  # Import Raspberry Pi GPIO library

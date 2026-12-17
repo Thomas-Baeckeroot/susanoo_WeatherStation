@@ -2,6 +2,8 @@
 # Web server launcher with automatic restart; install as a Synology rc.d script (run as root):
 #   cp bin/susanoo_WeatherStation_startWebServer.sh /usr/local/etc/rc.d/weatherStationWeb.sh
 # Usage: weatherStationWeb.sh {start|stop|restart|status}
+# The paths below are those of a Synology NAS where the collector's user is 'meteo': set the station's in the copy
+# (update.sh compares the copy with this file, these lines left out).
 
 WEB_USER="web"
 PY_VENV="/usr/local/share/susanoo-py-venv"

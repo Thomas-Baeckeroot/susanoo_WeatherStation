@@ -3,6 +3,7 @@
   calls): the new version pulled, its new CHANGELOG.md entries shown, a backup before the migrations, what is left to
   do, a second run with nothing to do, local changes in the way, a failed migration then a second run, update.sh
   changed by the pull;
+- backup.sh with a stand-in of mysqldump;
 - create_server_pages.sh and remove-oldest-captures.sh in a copy of the repository under another folder name.
 
 Kept compatible with Python 3.7 (system python3 of the Raspberry Pis).
@@ -234,6 +235,53 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("update.sh itself changed: its new version goes on.", result.stdout)
         self.assertIn("NEW UPDATE.SH", result.stdout)
         self.assertEqual(1, result.stdout.count("=== New version (git pull)"))  # pulled once
+
+
+@unittest.skipUnless(TOOLS, "needs bash and git")
+class BackupTest(unittest.TestCase):
+    """bin/backup.sh with a stand-in of mysqldump: the dump compressed into BackupFolder, readable by all; a dump that
+    fails halfway removed (it would look like a backup), an error for update.sh."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix="backup-test-")
+        self.backups = os.path.join(self.folder, "backups")
+        os.makedirs(self.backups)
+        self.config = os.path.join(self.folder, "station.conf")
+        with open(self.config, "w") as out:
+            out.write("[DATABASE]\nuser = collector\npassword = secret\nname = station_db\nBackupFolder = %s\n"
+                      % self.backups)
+        self.tools = os.path.join(self.folder, "tools")
+        os.makedirs(self.tools)
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def backup(self, mysqldump):
+        with open(os.path.join(self.tools, "mysqldump"), "w") as out:
+            out.write("#!/bin/sh\n" + mysqldump)
+        os.chmod(os.path.join(self.tools, "mysqldump"), 0o755)
+        env = dict(os.environ, HOME=self.folder, SUSANOO_CONFIG=self.config,
+                   PATH=self.tools + os.pathsep + os.environ["PATH"])
+        return subprocess.run(["bash", os.path.join(REPOSITORY, "bin", "backup.sh")], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+
+    def test_dump_compressed_in_the_backup_folder(self):
+        result = self.backup('echo "-- dump of $*"\n')
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        dumps = os.listdir(self.backups)
+        self.assertEqual(1, len(dumps), dumps)
+        self.assertRegex(dumps[0], r"^mysqldump_station_db_\d{4}-\d{2}-\d{2}\.sql\.gz$")
+        dump = os.path.join(self.backups, dumps[0])
+        self.assertIn("Backup written to " + dump, result.stdout)
+        self.assertEqual(0o644, os.stat(dump).st_mode & 0o777)
+        content = subprocess.run(["gzip", "-dc", dump], stdout=subprocess.PIPE, universal_newlines=True).stdout
+        self.assertIn("--single-transaction --databases station_db", content)
+        self.assertNotIn("secret", content)  # the password in a private option file, not on the command line
+
+    def test_failed_dump_removed(self):
+        result = self.backup('echo "-- the first tables"\nexit 2\n')
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual([], os.listdir(self.backups))
 
 
 @unittest.skipUnless(TOOLS, "needs bash and git")
