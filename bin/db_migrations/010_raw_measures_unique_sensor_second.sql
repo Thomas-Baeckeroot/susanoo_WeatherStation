@@ -19,9 +19,9 @@
 -- collector through flock in its crontab line (flock ~/.susanoo-sync-locks/collector.lock <collector>: a run waits
 -- for the previous one), pause the master's sync of that Pi's values (see db_migrate.sh), run
 -- LOCK_WAIT_TIMEOUT=60 bin/db_migrate.sh, then put the crontab line back. The NAS (no sensor of its own, its copies
--- serialised by their locks) needs none of that, but its build is long (17.7 million measures, 16 MB of InnoDB cache: 5.5 min,
--- a hard disk): at night, with LOCK_WAIT_TIMEOUT=120 (a long export would else make it fail at its end), not during
--- the weekly backup.
+-- serialised by their locks) needs none of that, but its build is long (17.7 million measures, 16 MB of InnoDB cache,
+-- a hard disk: 5.5 min): at night, with LOCK_WAIT_TIMEOUT=120 (a long export would else make it fail at its end), not
+-- during the weekly backup.
 ALTER TABLE raw_measures
     ADD UNIQUE INDEX IF NOT EXISTS sensor_epoch_unique (sensor, epochtimestamp),
     ALGORITHM=NOCOPY, LOCK=NONE;

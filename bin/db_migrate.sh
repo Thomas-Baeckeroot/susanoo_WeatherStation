@@ -27,6 +27,9 @@ MYSQL="${MYSQL:-mysql}"
 # table nearly all the time: a long ALTER then builds its index and fails at the end. Pause that sync first by
 # holding, on the master as its collector user, ~/.susanoo-sync-locks/<remote>_values.lock (flock) until done.
 LOCK_WAIT_TIMEOUT="${LOCK_WAIT_TIMEOUT:-10}"
+# A migration changing raw_measures is announced as long from this number of measures (the estimate of
+# information_schema, instant): 5 min on the NAS for 17.7 million, 34 min on a Raspberry Pi's SD card for 5.3 million
+LONG_MIGRATION_ROWS="${LONG_MIGRATION_ROWS:-1000000}"
 # Synology's MariaDB package client is not always in PATH; recent MariaDB packages may only have 'mariadb'
 if ! command -v "${MYSQL}" > /dev/null; then
     if [ -x /usr/local/mariadb10/bin/mysql ]; then
@@ -56,6 +59,8 @@ if [ -n "${table}" ]; then
     applied=$(sql -e "SELECT version FROM schema_migrations") || exit 1
 fi
 
+measures=""
+applied_now=0
 for file in "${MIGRATIONS_DIR}"/*.sql; do
     version=$(basename "${file}")
     if printf '%s\n' "${applied}" | grep -qxF "${version}"; then
@@ -66,14 +71,36 @@ for file in "${MIGRATIONS_DIR}"/*.sql; do
         echo "pending  ${version}"
         continue
     fi
+    if grep -q -i "raw_measures" "${file}"; then
+        if [ -z "${measures}" ]; then
+            measures=$(sql -e "SELECT table_rows FROM information_schema.tables
+                                WHERE table_schema = DATABASE() AND table_name = 'raw_measures'") || exit 1
+            case "${measures}" in ''|*[!0-9]*) measures=0 ;; esac  # no table yet, or no estimate (NULL)
+        fi
+        if [ "${measures}" -ge "${LONG_MIGRATION_ROWS}" ]; then
+            echo "raw_measures holds about ${measures} measures: ${version} may take long, from minutes to more than" \
+                 "an hour on an SD card or a slow disk. Let it finish (interrupted, it can simply be run again)."
+        fi
+    fi
     echo "$(date '+%F %T') applying ${version}..."
     started=$(date +%s)
     if ! { echo "SET SESSION lock_wait_timeout = ${LOCK_WAIT_TIMEOUT};"; cat "${file}"; } | sql; then
         echo "FAILED: ${version} (fix it and re-run; later migrations were not applied)." >&2
         echo "'Lock wait timeout exceeded' means another session was using the table (backup? on a remote Pi," \
              "the master's sync: pause it, see LOCK_WAIT_TIMEOUT in this script): re-run later." >&2
+        # What the migration says about its errors and precautions: the comments at its top
+        echo "From the top of ${file}:" >&2
+        sed -n '/^--/!q; s/^-- \{0,1\}/    /p' "${file}" >&2
         exit 1
     fi
     sql -e "INSERT INTO schema_migrations (version) VALUES ('${version}')" || exit 1
     echo "$(date '+%F %T') applied ${version} in $(( $(date +%s) - started )) s"
+    applied_now=$((applied_now + 1))
 done
+if [ "${status_only}" = false ]; then
+    if [ "${applied_now}" -eq 0 ]; then
+        echo "No migration to apply: the database is up to date."
+    else
+        echo "${applied_now} migration(s) applied: the database is up to date."
+    fi
+fi
