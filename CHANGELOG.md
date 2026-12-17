@@ -44,6 +44,8 @@ never lost nor stored twice, its web site in 9 languages.
   library installs (from PyPI).
 - Web server: requests served in parallel, pages much faster (indexes of the database, no chart library), no SQL
   injection nor path traversal.
+- MariaDB 11.6 and later (11.8 on Debian 13 and Raspberry Pi OS Trixie): a measure stored meanwhile by another run of
+  the collector no longer makes MariaDB refuse the whole batch (stored a minute later instead).
 
 ###### Security
 

@@ -2,6 +2,7 @@
 stored later): with a fake table everywhere; with MariaDB too when SUSANOO_TEST_MARIADB=host:port:user:password is
 set (a disposable server, e.g. Docker mariadb:10.11 or 10.3): two databases standing for a Raspberry Pi and the NAS.
 """
+import importlib.util
 import logging
 import os
 import shutil
@@ -246,6 +247,32 @@ class FailedRequestTest(Files):
         self.assertEqual(1, conn.rollbacks)
 
 
+@unittest.skipUnless(importlib.util.find_spec("pymysql"), "needs pymysql")
+class ConnectionTest(unittest.TestCase):
+    """The connections of db_module.get_conn(), local and remote, read the values committed by now (READ COMMITTED):
+    see the MariaDB test of a measure stored meanwhile by another connection."""
+
+    def test_connections_read_committed(self):
+        from public_html import db_module
+        home = tempfile.mkdtemp(prefix="connection-test-")
+        os.makedirs(os.path.join(home, ".config"))
+        with open(os.path.join(home, ".config", "susanoo_WeatherStation.conf"), "w") as out:
+            out.write("[DATABASE]\nuser = u\npassword = p\n[remote:192.168.1.170]\nuser = r\npassword = q\n")
+        opened = []
+        real_connect, real_home = db_module.db_module.Connect, db_module.get_home
+        db_module.db_module.Connect = lambda **settings: opened.append(settings)
+        db_module.get_home = lambda: home
+        try:
+            db_module.get_conn()
+            db_module.get_conn(host="192.168.1.170")
+        finally:
+            db_module.db_module.Connect, db_module.get_home = real_connect, real_home
+            shutil.rmtree(home, ignore_errors=True)
+        self.assertEqual(["SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED"] * 2,
+                         [settings.get("init_command") for settings in opened])
+        self.assertEqual("192.168.1.170", opened[1]["host"])
+
+
 @unittest.skipUnless(SETTINGS, "needs SUSANOO_TEST_MARIADB=host:port:user:password")
 class MariaDBTest(Files):
     """store() and copy_new_measures() run by MariaDB: databases created as new stations (the tables, the
@@ -255,12 +282,15 @@ class MariaDBTest(Files):
     def setUp(self):
         super().setUp()
         import pymysql
+        from public_html import db_module
         host, port, user, password = SETTINGS.split(":", 3)
         self.connections = {}
         for station in ("pi", "nas"):
             database = "susanoo_store_test_%s_%d" % (station, os.getpid())
+            # As the collector's connections (db_module.get_conn())
             conn = pymysql.connect(host=host, port=int(port), user=user, password=password,
-                                   client_flag=pymysql.constants.CLIENT.MULTI_STATEMENTS)
+                                   client_flag=pymysql.constants.CLIENT.MULTI_STATEMENTS,
+                                   init_command=db_module.SESSION_SETUP)
             curs = conn.cursor()
             curs.execute("DROP DATABASE IF EXISTS " + database)
             curs.execute("CREATE DATABASE " + database)
@@ -331,16 +361,19 @@ class MariaDBTest(Files):
 
     def test_stored_meanwhile_by_another_connection(self):
         # Migration 010 and two connections, as two runs of the collector storing the same seconds: the other one
-        # commits after the first read of store(), which took the snapshot of its transaction. After the insert, its
-        # values must be seen: the same value as stored meanwhile, another one as a conflict with it (InnoDB's
-        # REPEATABLE READ shows a plain read that snapshot again: both would be conflicts with nothing stored)
+        # commits after the first read of store(). After the insert, its values must be seen: the same value as stored
+        # meanwhile, another one as a conflict with it. Under REPEATABLE READ, a plain read would show the snapshot of
+        # the first read again (both taken for conflicts with nothing stored), and MariaDB 11.6 and later refuse the
+        # insert, rolling back the whole transaction (1020): the connections are READ COMMITTED (db_module.get_conn())
         import pymysql
+        from public_html import db_module
         conn, database = self.connections["nas"]
         with open(os.path.join(MIGRATIONS, MIGRATION_010), encoding="utf-8") as source:
             conn.cursor().execute(source.read())
         conn.commit()
         host, port, user, password = SETTINGS.split(":", 3)
-        other = pymysql.connect(host=host, port=int(port), user=user, password=password, database=database)
+        other = pymysql.connect(host=host, port=int(port), user=user, password=password, database=database,
+                                init_command=db_module.SESSION_SETUP)
         real = measures_store.stored_values
         reads = []
 
