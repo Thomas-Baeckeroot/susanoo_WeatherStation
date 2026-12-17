@@ -5,26 +5,26 @@ timestamp=$(date +"%Y-%m-%d %H:%M:%S,%3N")
 # timestamp=$(date +"%Y-%m-%d %H:%M"):xx,xxx
 PREFIX="${timestamp} INFO    remove-oldest-captures.sh (${PID})"
 
-# Configuration
-config_file="$HOME/.config/susanoo_WeatherStation.conf"
-base_captures_folder="captures"
-
-# Step 1: Read the MeteoFolder from the config file
-METEO_FOLDER=$(grep "MeteoFolder" "$config_file" | cut -d'=' -f2 | tr -d ' ')
-
-# Combine the METEO_FOLDER with the base captures folder
-captures_dir="${METEO_FOLDER}${base_captures_folder}"
+# Step 1: the captures folder of this repository, whatever the name of its folder (the MeteoFolder key of the config,
+# read by older versions of this script, is no longer needed)
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+captures_dir="$(dirname "${SCRIPT_DIR}")/captures"
 printf -- "%s Script '%s' will remove oldest sub-folder from path '%s'\n" "${PREFIX}" "${0}" "${captures_dir}"
+if [ ! -d "${captures_dir}/" ]; then
+    printf -- "%s No folder '%s': nothing to remove.\n" "${PREFIX}" "${captures_dir}"
+    exit 0
+fi
 
-# Step 2: Function to check disk usage
+# Step 2: Function to check disk usage (of the disk holding the pictures, maybe not the system's)
 check_disk_usage() {
-    df / | awk 'NR==2 {print $5}' | tr -d '%'
+    df -P "${captures_dir}/" | awk 'NR==2 {print $5}' | tr -d '%'
 }
 
 # Step 3: Remove oldest folder function
 remove_oldest_folder() {
     # Find the oldest folder (3 levels deep), sorted by modification time (ctime)
-    oldest_folder=$(find "$captures_dir" -mindepth 3 -maxdepth 3 -type d -printf '%T+ %p\n' | sort | head -n 1 | awk '{print $2}')
+    # (the '/' also follows a captures folder that is a link, e.g. to another disk)
+    oldest_folder=$(find "${captures_dir}/" -mindepth 3 -maxdepth 3 -type d -printf '%T+ %p\n' | sort | head -n 1 | awk '{print $2}')
 
     if [ -n "${oldest_folder}" ]; then
         printf -- "%s Removing oldest folder: %s\n" "${PREFIX}" "${oldest_folder}"

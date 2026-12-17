@@ -28,7 +28,7 @@ if [ "$#" -ne 2 ]; then
     printf -- "Error: This script requires 2 arguments.\n"
     printf -- "Usage: %s INSTALLER_HOME WEB_USER\n" "$0"
     printf -- "\n"
-    printf -- "INSTALLER_HOME is the \${HOME} folder of the user where project is installed (eg.: /home/pi).\n"
+    printf -- "INSTALLER_HOME is the \${HOME} folder of the data-collector user (eg.: /home/pi).\n"
     printf -- "WEB_USER is the user who run the web server (eg.: web)\n"
     exit 1
 fi
@@ -42,8 +42,10 @@ source "${L_SCRIPT_DIR}/helper_functions.sh"
 # TODO Create a variable that replaces '${L_HOME}/../${L_WEB_USER}' by direct '${HOME_WEB_USER}' (without '..')
 L_WEB_HOME="${L_HOME}/../${L_WEB_USER}"
 L_WEB_ROOT="${L_WEB_HOME}/public_html"
-L_PAGES="${L_HOME}/meteo/src/main/py/public_html"
-L_OWNER=$(ls -ld "${L_HOME}/meteo" | awk '{print $3}')  # the collector user
+# This repository, whatever the name of its folder (e.g. ~/susanoo_WeatherStation, git clone's default)
+L_REPOSITORY=$(dirname "${L_SCRIPT_DIR}")
+L_PAGES="${L_REPOSITORY}/src/main/py/public_html"
+L_OWNER=$(ls -ld "${L_REPOSITORY}" | awk '{print $3}')  # the collector user
 L_SCRIPT="${L_SCRIPT_DIR}/create_server_pages.sh"  # not $0: install.sh sources this script
 if [ "$(id -u)" -eq 0 ] && [ "${L_OWNER}" != "root" ]; then
     # Run by an administrator with sudo: root only creates the folders, the links are created as their owner.
@@ -96,5 +98,5 @@ create_link "${L_PAGES}/html/script.js" "${L_WEB_ROOT}/html/script.js"
 create_link "${L_PAGES}/html/styles.css" "${L_WEB_ROOT}/html/styles.css"
 create_link "${L_PAGES}/html/undefined_4x3.png" "${L_WEB_ROOT}/html/undefined_4x3.png"
 
-create_link "${L_HOME}/meteo/captures" "${L_WEB_ROOT}/captures"
-printf -- "Links created in '%s' pointing to adequate folder '%s'\n" "${L_WEB_ROOT}" "${L_HOME}/meteo/..."
+create_link "${L_REPOSITORY}/captures" "${L_WEB_ROOT}/captures"
+printf -- "Links created in '%s' pointing to adequate folder '%s'\n" "${L_WEB_ROOT}" "${L_REPOSITORY}/..."

@@ -15,6 +15,7 @@ import contextlib
 import fcntl
 import json
 import logging
+import os
 import re
 
 import measures_store
@@ -23,7 +24,8 @@ import utils
 # Logging configured by the collector (periodical_sensor_reading.py), which imports this module
 log = logging.getLogger("failed_request.py")
 
-request_file = utils.get_home() + "/meteo/failed_request.sql"
+# In the repository folder, whatever its name
+request_file = os.path.join(utils.get_repository(), "failed_request.sql")
 
 MEASURES_PREFIX = "MEASURES "
 # An insert of measures written by the collector before append_measures() existed

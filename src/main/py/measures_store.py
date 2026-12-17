@@ -32,7 +32,7 @@ import utils
 log = logging.getLogger("measures_store")
 
 # The measures not stored because their second already had another value: kept for a later look, never read here
-CONFLICTS_FILE = os.path.join(utils.get_home(), "meteo", "conflicting_measures.tsv")
+CONFLICTS_FILE = os.path.join(utils.get_repository(), "conflicting_measures.tsv")
 CONFLICTS_HEADER = "logged_at\torigin\tsensor\tepochtimestamp\tlocal_time\tstored\tnew\n"
 # Examples of each kind of duplicate in the log line of a batch
 EXAMPLES = 3

@@ -14,9 +14,8 @@ logging.basicConfig(
     format='%(asctime)s %(levelname)-8.8s%(name)-14s (%(process)5d) %(message)s')
 log = logging.getLogger("sensors_functions.py")
 
-# todo Below variable should be stored in a config file ~/.config/susanoo_WeatherStation.conf
-# (GPIO numbers also could be informed there)
-METEO_FOLDER = "/home/pi/meteo"
+# The repository folder, whatever its name: the pictures go to its captures/ folder
+METEO_FOLDER = utils.get_repository()
 
 
 def round_value_decimals(value, decimals):
