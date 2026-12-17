@@ -10,7 +10,7 @@
 # Exit code: 0 nothing to report (after --fix: nothing left), 1 problems found (left), 2 usage or database error.
 # Reads the whole raw_measures table twice (once with the unique key): about 5 minutes each on the NAS for 20 million
 # measures. The collector and the web pages keep working meanwhile (reads without locks, changes in small
-# transactions); on a slow server (the NAS: 64 MB of InnoDB cache, a hard disk), PAUSE=<seconds> between the
+# transactions); on a slow server (the NAS: 16 MB of InnoDB cache, a hard disk), PAUSE=<seconds> between the
 # transactions of --fix leaves it responsive, e.g. PAUSE=2 bin/db_check.sh --fix
 
 usage() {
