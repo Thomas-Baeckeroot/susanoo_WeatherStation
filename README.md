@@ -14,13 +14,17 @@ A self-hosted weather station: Raspberry Pis (possibly a Pi Zero) with weather s
 
 # Installation
 
-With Raspberry Pi OS Lite (formerly Raspbian; the stations run Raspbian 10 "buster", the automatic tests run on Debian 13 "trixie"):
+With Raspberry Pi OS Lite (formerly Raspbian; the stations run Raspbian 10 "buster", the automatic tests run on Debian 13 "trixie"; the cameras need Raspberry Pi OS Bullseye or older for now, see the [release notes](CHANGELOG.md)):
 1. log in to a console;
 2. install git: `sudo apt install git`;
-3. clone this repository into `~/meteo`, where the scripts expect it: `git clone https://github.com/Thomas-Baeckeroot/susanoo_WeatherStation.git ~/meteo`;
-4. run `~/meteo/install.sh` as that user (not with sudo: it uses sudo itself) and follow the instructions.
+3. clone this repository: `git clone https://github.com/Thomas-Baeckeroot/susanoo_WeatherStation.git` (into `~/susanoo_WeatherStation`; any other folder works too);
+4. run `~/susanoo_WeatherStation/install.sh` as that user (not with sudo: it uses sudo itself) and follow the instructions.
 
-After each `git pull`: `bin/db_migrate.sh` (changes of the database), `bin/create_server_pages.sh "${HOME}" web` (new pages), and a restart of the web server when `src/main/py/server3.py` changed.
+# Update
+
+Run `~/susanoo_WeatherStation/update.sh` as the user who installed the station. It gets the new version, shows what changed ([release notes](CHANGELOG.md)), backs up the database before changing it, and ends with what is left to do by hand, if anything.
+
+A station installed before version 1.0.0 gets `update.sh` with a first `git pull`: `cd <its folder> && git pull && ./update.sh`.
 
 # Technical details
 

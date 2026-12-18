@@ -16,11 +16,16 @@ jobs:
     runs-on: ubuntu-24.04-arm
     container: debian:trixie
     timeout-minutes: 10
-    # A disposable MariaDB, the NAS's version, for the queries of the export (test_export.py): its databases are
-    # created from bin/db_initialization1_tables.sql and the migrations. Its time zone is the tests' (clock changes)
+    # A disposable MariaDB for the queries of the export (test_export.py), the scripts (test_db_check.py) and the
+    # measures stored (test_measures_store.py): its databases are created from bin/db_initialization1_tables.sql and the
+    # migrations. Its time zone is the tests' (clock changes). The NAS's version, and Debian 13's (Raspberry Pi OS
+    # Trixie): since 11.6, REPEATABLE READ refuses to change a row committed after the transaction's first read
+    strategy:
+      matrix:
+        mariadb: ["10.11", "11.8"]
     services:
       mariadb:
-        image: mariadb:10.11
+        image: mariadb:${{ matrix.mariadb }}
         env:
           MARIADB_ROOT_PASSWORD: test
           TZ: Europe/Paris
@@ -28,11 +33,12 @@ jobs:
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
-      # The MariaDB client: bin/db_check.sh and bin/db_migrate.sh, run by test_db_check.py
-      - name: Install Python and the MariaDB client
+      # The MariaDB client: bin/db_check.sh and bin/db_migrate.sh, run by test_db_check.py; git: update.sh, run by
+      # test_scripts.py, and the checkout below (which then uses it: ca-certificates for GitHub's HTTPS)
+      - name: Install Python, the MariaDB client and git
         run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends python3 python3-pymysql mariadb-client
+          apt-get install -y -qq --no-install-recommends python3 python3-pymysql mariadb-client git ca-certificates
           python3 --version
       - uses: actions/checkout@v5
       # Not as root: http.server runs the CGI scripts as 'nobody' when started by root, and they could then not

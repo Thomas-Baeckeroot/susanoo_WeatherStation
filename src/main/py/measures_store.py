@@ -32,7 +32,7 @@ import utils
 log = logging.getLogger("measures_store")
 
 # The measures not stored because their second already had another value: kept for a later look, never read here
-CONFLICTS_FILE = os.path.join(utils.get_home(), "meteo", "conflicting_measures.tsv")
+CONFLICTS_FILE = os.path.join(utils.get_repository(), "conflicting_measures.tsv")
 CONFLICTS_HEADER = "logged_at\torigin\tsensor\tepochtimestamp\tlocal_time\tstored\tnew\n"
 # Examples of each kind of duplicate in the log line of a batch
 EXAMPLES = 3
@@ -51,8 +51,9 @@ def local_time(epoch):
 
 def stored_values(curs, rows, locking=False):
     """{(sensor, epoch): [values already stored]} for the seconds of `rows` [(epoch, measure, sensor)]. `locking`: the
-    values committed by now, also by the sessions that committed after this transaction's first read (InnoDB's
-    REPEATABLE READ shows a plain read the snapshot of that first read again)."""
+    values committed by now, also by the sessions that committed after this transaction's first read, whatever the
+    isolation of the connection (READ COMMITTED from db_module.get_conn(); under REPEATABLE READ, a plain read shows
+    the snapshot of that first read again)."""
     seconds = {}
     for epoch, measure, sensor in rows:
         seconds.setdefault(sensor, set()).add(epoch)

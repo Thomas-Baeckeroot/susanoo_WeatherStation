@@ -7,7 +7,7 @@ import os
 # import psycopg2 as db_module  # PostgreSQL library
 # import mariadb as db_module  # MariaDB library
 # import mysql.connector as db_module  # MySQL library
-import pymysql as db_module  # PyMySQL - If failing here, try: `sudo python3 -m pip install PyMySQL` or check/rerun /home/meteo/meteo/install.sh
+import pymysql as db_module  # PyMySQL - If failing here, try: `sudo python3 -m pip install PyMySQL` or check/rerun install.sh (repository's root)
 import time
 
 
@@ -34,6 +34,14 @@ def get_config():
     return config
 
 
+# Every connection reads the values committed by now, at each statement (READ COMMITTED). Under REPEATABLE READ (the
+# default), a measure that another session stored after a transaction's first read stays unseen by its plain reads, and
+# MariaDB 11.6 and later (innodb_snapshot_isolation; Debian 13's 11.8) refuse its insert, rolling back the whole
+# transaction (error 1020) instead of skipping it (measures_store.store()); a long read (an export) would also keep its
+# snapshot, and its old rows, until its end.
+SESSION_SETUP = "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED"
+
+
 def get_conn(host=None):
     config = get_config()
 
@@ -46,7 +54,8 @@ def get_conn(host=None):
             database=database,
             user=user,
             password=password,
-            port=port)
+            port=port,
+            init_command=SESSION_SETUP)
     else:
         database = config.get('remote:' + host, 'Name', fallback='weather_station')
         user = config.get('remote:' + host, 'User')  # Could have default fallback to os.getusername()
@@ -61,6 +70,7 @@ def get_conn(host=None):
             port=port,
             connect_timeout=10,
             read_timeout=300,  # above max_statement_time of copy_values_from_server()
-            write_timeout=120)
+            write_timeout=120,
+            init_command=SESSION_SETUP)
 
     return conn

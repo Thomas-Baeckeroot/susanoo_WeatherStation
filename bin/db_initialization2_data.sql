@@ -1,15 +1,21 @@
--- INSERT INTO sensors VALUES('SensShortName' , p0_100, 'Sensor verbose text'     , num_dec_0_2, false, 'Unit_cm', '900'); -- later, consolidated should be like '900 86400'
-INSERT INTO sensors VALUES('CPU_temp', 10, 'CPU temperature (station)'  , 1, false, '°C' , '900', 'ignored');
-INSERT INTO sensors VALUES('CPU_tmp1',  9, 'CPU temperature (R0 barn)'  , 1, false, '°C' , '900', 'CPU_temp');
-INSERT INTO sensors VALUES('WaterRes', 50, 'Rainwater tank'             , 1, false, 'cm' , '900', 'water_height');
-INSERT INTO sensors VALUES('lum_ext' , 70, 'Brightness'                 , 0, false, 'lux', '900', 'ignored');
-INSERT INTO sensors VALUES('temp_ext', 90, 'Temperature'                , 1, false, '°C' , '900', 'ignored');
-INSERT INTO sensors VALUES('pressure', 80, 'Atmospheric pressure'       , 1, false, 'hPa', '900', 'ignored');
-
--- name     | priority | sensor_label                 | decimals | cumulative | unit | consolidated | sensor_type
-INSERT INTO sensors VALUES('granget',  0, 'grangette (camera)'          , 0, false, 'N/A', '0', 'camera');
--- INSERT INTO sensors VALUES('tilleul',  0, 'tilleul'                  , 0, false, 'N/A', '900', 'remote:192.168.1.170:camera');
-INSERT INTO sensors VALUES('tilleul',  0, 'tilleul'                     , 0, false, 'picture', '900', 'camera');
+-- The sensors of a new station (install.sh). Only the CPU temperature is read, as every Raspberry Pi has it. The others
+-- are examples: not read ('ignored') nor shown (priority 0) until their sensor_type says how to read them and their
+-- priority (1 to 100, the higher the first on the home page; 10 or less: not shown) puts them on the home page:
+--   'temperature', 'pressure': a BMP085 / BMP180 on the I2C bus (the pressure at sea level: SensorKnownAltitude of
+--                              the config)
+--   'luminosity':              a TSL2561 on the I2C bus
+--   'distance':                an HC-SR04 (its GPIO pins: src/main/py/hc_sr04.py)
+--   'remote:<address>':        the same sensor of a remote station, copied by this one (section [remote:<address>] of
+--                              the config)
+-- e.g. UPDATE sensors SET sensor_type = 'temperature', priority = 90 WHERE name = 'temp_ext';
+-- name     | priority | sensor_label               | decimals | cumulative | unit | consolidated | sensor_type
+INSERT INTO sensors VALUES('CPU_temp', 40, 'CPU temperature'            , 1, false, '°C' , '900', 'CPU_temp');
+INSERT INTO sensors VALUES('temp_ext',  0, 'Temperature'                , 1, false, '°C' , '900', 'ignored');
+INSERT INTO sensors VALUES('pressure',  0, 'Atmospheric pressure'       , 1, false, 'hPa', '900', 'ignored');
+INSERT INTO sensors VALUES('lum_ext' ,  0, 'Brightness'                 , 0, false, 'lux', '900', 'ignored');
+INSERT INTO sensors VALUES('WaterRes',  0, 'Rainwater tank'             , 1, false, 'cm' , '900', 'ignored');
+-- A camera: a row of unit 'picture' named after it (its pictures go to captures/<name>/), shown on the home page:
+-- INSERT INTO sensors VALUES('camera', 0, 'Camera', 0, false, 'picture', '900', 'camera');
 
 
 COMMIT;

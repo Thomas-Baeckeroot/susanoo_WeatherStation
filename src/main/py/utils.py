@@ -41,6 +41,13 @@ def get_home():
     return os.path.expanduser("~")
 
 
+def get_repository():
+    """The folder of this repository, whatever its name (e.g. ~/susanoo_WeatherStation, git clone's default): the
+    collector keeps its files in it (captures/, failed_request.sql, conflicting_measures.tsv)."""
+    # This file is src/main/py/utils.py of the repository: 4 levels up, links resolved
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+
+
 def get_config():
     config = configparser.ConfigParser()
     # UTF-8 whatever the locale of the server (e.g. a Title with accents)

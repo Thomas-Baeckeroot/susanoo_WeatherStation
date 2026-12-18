@@ -61,6 +61,8 @@ def consolidate_from_raw(curs, sensor, period):
 
 
 SYNC_LOCKS_FOLDER = utils.get_home() + "/.susanoo-sync-locks"
+# The pictures of the cameras, local or copied from a remote: in the repository folder, whatever its name
+CAPTURES_FOLDER = utils.get_repository() + "/captures"
 SYNC_BATCH_SIZE = 3000  # rows copied per remote sensor and per run: catches up a long outage in small steps
 SENSOR_PARAMETERS = ("sensor_label", "decimals", "cumulative", "unit", "consolidated")
 # Copy of the newest picture alone (a few MB): also covers a remote that stays connected but stops sending
@@ -179,7 +181,7 @@ def rsync_pictures_from_server(local_sensor, remote_server_src, conn_local_dest)
         log.warning("\tNo picture recorded for '{0}' on '{1}': nothing to copy".format(sensor_name, remote_server_src))
         return
     (filepath_last_src, filepath_data_src) = row
-    captures_root = utils.get_home() + "/meteo/captures"
+    captures_root = CAPTURES_FOLDER
     # From the remote's database: only paths inside the folder of this camera (never '../../.ssh/...', nor another
     # camera's folder), also once symlinks are resolved: checked against the camera folder itself, which may be a
     # link made on this master (e.g. to another volume). filepath_data is shown on the index page.
@@ -423,7 +425,7 @@ def main():  # Expected to be called once per minute
                 "UPDATE captures         " + \
                 "SET    filepath_last = '" + picture_name + "' "
             data_limit = 512000  # 500 kiB. Below this value, image is considered without data (mostly black)
-            destination_file = utils.get_home() + "/meteo/captures/" + picture_name
+            destination_file = CAPTURES_FOLDER + "/" + picture_name
             if pathlib.Path(destination_file).stat().st_size > data_limit:
                 sql_update = sql_update + " , filepath_data = '" + picture_name + "' "
             sql_update = sql_update + \

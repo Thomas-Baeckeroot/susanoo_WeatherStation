@@ -269,6 +269,11 @@ class DbCheckTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("Duplicate entry", result.stderr)
         self.assertIn("FAILED: " + MIGRATION_010, result.stderr)
+        # What to do, from the comments at the top of the migration
+        self.assertIn("From the top of", result.stderr)
+        self.assertIn("    bin/db_check.sh lists them, bin/db_check.sh --fix keeps one measure per sensor and second; then",
+                      result.stderr)
+        self.assertTrue(result.stderr.endswith("\n    during the weekly backup.\n"), result.stderr)  # its comments only
         self.assertNotIn("UNIQUE KEY", self.tables()["raw_measures"])
         self.assertEqual(1, self.run_script("db_check.sh", "--fix").returncode)  # merged; the key still to add
         result = self.run_script("db_migrate.sh")
@@ -280,6 +285,20 @@ class DbCheckTest(unittest.TestCase):
             self.insert([("temp", NOW - 120, 1.8, 0)])
         self.insert([("temp", None, 2.0, 0), ("temp", None, 2.1, 0)])
         self.assertEqual(7, len(self.measures()))
+
+    def test_migration_of_raw_measures_announced_as_long_on_a_big_table(self):
+        self.before_010()
+        result = self.run_script("db_migrate.sh")  # a few measures: said as usual
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn("may take long", result.stdout)
+        self.assertIn("1 migration(s) applied: the database is up to date.", result.stdout)
+        self.before_010()
+        result = self.run_script("db_migrate.sh", LONG_MIGRATION_ROWS="0")  # as if raw_measures were big
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn(MIGRATION_010 + " may take long", result.stdout)
+        self.assertIn("Let it finish (interrupted, it can simply be run again).", result.stdout)
+        again = self.run_script("db_migrate.sh")
+        self.assertIn("No migration to apply: the database is up to date.", again.stdout)
 
     def test_migration_010_never_rebuilds_the_table(self):
         # Columns that may not be NULL would make the key the table's clustered index: the whole table rebuilt

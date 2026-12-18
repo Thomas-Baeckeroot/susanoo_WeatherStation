@@ -1,0 +1,30 @@
+# install.sh then update.sh as a new user runs them, in a Debian 13 container with systemd
+# (src/test/install/test_install.sh, about 5 minutes): when the scripts of the installation change, on demand (tab
+# "Actions", "Run workflow"), and once a month, as the packages of Debian and PyPI change too.
+name: install
+
+on:
+  push:
+    paths:
+      - "install*.sh"
+      - "update.sh"
+      - "bin/**"
+      - "src/test/install/**"
+      - ".github/workflows/install.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 1 * *"
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the station clones the whole history, as from GitHub
+      - name: install.sh then update.sh in a Debian 13 container
+        run: src/test/install/test_install.sh

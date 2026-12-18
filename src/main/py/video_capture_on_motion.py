@@ -12,8 +12,9 @@ import sensors_functions as func
 import utils
 
 
+# The repository folder, whatever its name: the videos go to its videos/ folder
+METEO_FOLDER = utils.get_repository() + "/"
 # todo Below variables should be stored in config file ~/.config/susanoo_WeatherStation.conf
-METEO_FOLDER = "/home/pi/meteo/"
 VIDEOS_FOLDER = METEO_FOLDER + "videos/"
 
 GPIO_MVT_DETECTOR_IN = 18
