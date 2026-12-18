@@ -122,7 +122,7 @@ source "${SCRIPT_DIR}/install_python.sh"
 # - activate ssh and connect as admin
 # - add SynoCommunity as Package Sources (cf. https://synocommunity.com/ for more information).
 # - add git package
-# command should be 'synopkg install_from_server py3k', 'synopkg install_from_server MariaDB10'
+# - 'synopkg install_from_server MariaDB10' (Python 3 comes with DSM 7: /bin/python3)
 
 printf -- "Installing MariaDB (database server)...\n"
 apt_install_or_skip mariadb-server
@@ -149,10 +149,6 @@ fi
 
 printf -- "\n\n*** Create folder where images will be saved... ***\n"
 mkdir -p "${SCRIPT_DIR}/captures/"
-
-# Executed on dev machine / includes GitHub project:
-# mkdir -p ~/workspace/meteo/src/lib
-# git clone https://github.com/adafruit/Adafruit_Python_BMP.git
 
 printf -- "\n\n*** User to run web-server from... ***\n"
 

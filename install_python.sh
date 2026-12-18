@@ -43,8 +43,6 @@ fi
 
 # Create virtual environment with required libraries
 sudo "${SCRIPT_DIR}/install_python_venv_and_libs.sh" "${PY_VENV}"
-# sudo sh -c ./install_python_venv_and_libs.sh
-# sudo sh -c ./install_python_venv_and_libs.sh
 
 printf -- "\n\n*** Install Python3 camera module... ***\n"
 # picamera only exists for the older Raspberry Pi OS (Bullseye and before, 32-bit). Elsewhere, the station works
@@ -53,18 +51,3 @@ if [ "${package_tool_ok}" = true ] && ! sudo apt-get install -y python3-picamera
   printf -- "WARNING: python3-picamera could not be installed (no such package on Raspberry Pi OS Bookworm and\n"
   printf -- "later): the camera is not supported there yet. The sensors and the web site work.\n"
 fi
-
-# Executed on dev machine / includes GitHub projet:
-# mkdir -p ~/workspace/meteo/src/lib
-# git clone https://github.com/adafruit/Adafruit_Python_BMP.git
-
-
-# After an upgrade of Python3 on Synology NAS, modules are dropped =>
-# curl https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
-# PATH=$PATH:/var/packages/py3k/target/usr/local/bin
-# PATH=$PATH:/volume1/@appstore/MariaDB10/usr/local/mariadb10/bin
-# sudo python3 /tmp/get-pip.py
-# sudo python3 -m pip install pydevd gpiozero svg.charts
-# sudo python3 -m pip install PyMySQL
-# TODO @NAS: Uninstall if still unecessary: PhpMyAdmin ( < Web Station    & < Php7.2?)
-
