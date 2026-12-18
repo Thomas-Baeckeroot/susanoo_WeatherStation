@@ -315,7 +315,7 @@ else
   fi
   if printf -- "%s\n" "${current_crontab}" | grep -q -F "/bin/remove-oldest-captures.sh"; then
     printf -- "The crontab of %s already removes the oldest pictures.\n" "${INSTALL_USER}"
-  elif ask_confirmation "With a camera: every night, delete its oldest pictures while the disk is more than 80% full?" "yes"; then
+  elif ask_confirmation "With a camera: every night, delete its oldest pictures while the disk is more than 80% full (not on a master that keeps the pictures of other stations)?" "yes"; then
     new_lines+="0 0 * * *  ${CLEANUP_COMMAND}"$'\n'
   fi
   if [ -n "${new_lines}" ]; then

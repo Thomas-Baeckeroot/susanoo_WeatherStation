@@ -32,7 +32,7 @@ never lost nor stored twice, its web site in 9 languages.
 - Database: migrations (`bin/db_migrate.sh`), a check that changes nothing (`bin/db_check.sh`; `--fix` merges
   duplicates), backups (`bin/backup.sh`).
 - Pictures: the day's pictures played in a loop, previous / next with the arrow keys; the oldest ones removed when the
-  disk is more than 80 % full (`bin/remove-oldest-captures.sh`). A health page.
+  disk is more than 80 % full (`bin/remove-oldest-captures.sh`), never in vain: an error when something else fills it.
 
 ###### Bug Fixes
 

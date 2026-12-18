@@ -4,7 +4,8 @@
   do, a second run with nothing to do, local changes in the way, a failed migration then a second run, update.sh
   changed by the pull;
 - backup.sh with a stand-in of mysqldump;
-- create_server_pages.sh and remove-oldest-captures.sh in a copy of the repository under another folder name.
+- create_server_pages.sh and remove-oldest-captures.sh in a copy of the repository under another folder name
+  (remove-oldest-captures.sh: only when the pictures can bring the disk under 80 %, a day that cannot be removed).
 
 Kept compatible with Python 3.7 (system python3 of the Raspberry Pis).
 """
@@ -228,7 +229,9 @@ class UpdateTest(unittest.TestCase):
                       % self.env["SUSANOO_SYNOLOGY_LAUNCHER"], again.stdout)
 
     def test_update_sh_changed_by_the_pull(self):
-        self.write("update.sh", read(os.path.join(self.origin, "update.sh")).replace("\nmain \"$@\"\n", "\necho 'NEW UPDATE.SH'\nmain \"$@\"\n"), mode=0o755)
+        new_update = read(os.path.join(self.origin, "update.sh")).replace(
+            "\nmain \"$@\"\n", "\necho 'NEW UPDATE.SH'\nmain \"$@\"\n")
+        self.write("update.sh", new_update, mode=0o755)
         self.commit("update.sh changed")
         result = self.update()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -319,40 +322,91 @@ class RepositoryFolderTest(unittest.TestCase):
                          os.readlink(os.path.join(web_root, "html", "graph.js")))
         self.assertEqual(os.path.join(self.repository, "captures"), os.readlink(os.path.join(web_root, "captures")))
 
-    @unittest.skipUnless(gnu_find(), "needs GNU find")
-    def test_oldest_pictures_removed_while_the_disk_is_too_full(self):
+    DAYS = ["cam/2020/01-01", "cam/2020/01-02", "other/2021/02-01"]
+
+    def pictures(self):
+        """Three days of pictures, 300, 200 and 100 days old; returns the captures folder."""
         captures = os.path.join(self.repository, "captures")
-        days = ["cam/2020/01-01", "cam/2020/01-02", "other/2021/02-01"]
-        for age, day in zip((300, 200, 100), days):
+        for age, day in zip((300, 200, 100), self.DAYS):
             os.makedirs(os.path.join(captures, day))
             with open(os.path.join(captures, day, "picture.jpg"), "w") as out:
                 out.write("jpg")
             then = time.time() - age * 86400
             os.utime(os.path.join(captures, day), (then, then))
-        untouched = os.path.join(self.repository, "src", "x", "y", "z")
-        os.makedirs(untouched)
-        # A disk 85 % full, then 70 % once a day removed; 'sleep' skipped
+        return captures
+
+    def disk_tools(self, pictures_kb, *df_lines):
+        """Stand-ins of df (a line per call, the last one then repeated; its arguments in df.args), du (the size of the
+        pictures; its arguments in du.args) and sleep (skipped). Returns the environment using them."""
         tools = os.path.join(self.folder, "tools")
         os.makedirs(tools)
-        count = os.path.join(self.folder, "df-count")
-        with open(os.path.join(tools, "df"), "w") as out:
-            out.write('#!/bin/bash\necho "$*" >> "%s.args"\nn=$(cat "%s" 2> /dev/null || echo 0)\necho $((n + 1)) > "%s"\n'
-                      'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
-                      '[ "$n" -eq 0 ] && echo "/dev/sda1 100 85 15 85%% /" || echo "/dev/sda1 100 70 30 70%% /"\n'
-                      % (count, count, count))
-        with open(os.path.join(tools, "sleep"), "w") as out:
-            out.write("#!/bin/sh\n")
-        for tool in ("df", "sleep"):
-            os.chmod(os.path.join(tools, tool), 0o755)
-        result = self.run_script("remove-oldest-captures.sh", PATH=tools + os.pathsep + os.environ["PATH"])
+        scripts = {
+            "df": ('#!/bin/bash\necho "$*" >> "{folder}/df.args"\n'
+                   'n=$(cat "{folder}/df.count" 2> /dev/null || echo 0)\necho $((n + 1)) > "{folder}/df.count"\n'
+                   'lines=({lines})\n[ "$n" -ge "${{#lines[@]}}" ] && n=$((${{#lines[@]}} - 1))\n'
+                   'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "${{lines[$n]}}"\n'),
+            "du": '#!/bin/bash\necho "$*" >> "{folder}/du.args"\nprintf "{pictures}\\t%s\\n" "$2"\n',
+            "sleep": "#!/bin/sh\n",
+        }
+        for name, script in scripts.items():
+            with open(os.path.join(tools, name), "w") as out:
+                out.write(script.format(folder=self.folder, pictures=pictures_kb,
+                                        lines=" ".join('"%s"' % line for line in df_lines)))
+            os.chmod(os.path.join(tools, name), 0o755)
+        return {"PATH": tools + os.pathsep + os.environ["PATH"]}
+
+    @unittest.skipUnless(gnu_find(), "needs GNU find")
+    def test_oldest_pictures_removed_while_the_disk_is_too_full(self):
+        # In a folder whose name has a space: the whole path of the oldest day removed
+        spaced = os.path.join(self.folder, "Weather Station")
+        os.rename(self.repository, spaced)
+        self.repository = spaced
+        captures = self.pictures()
+        untouched = os.path.join(self.repository, "src", "x", "y", "z")
+        os.makedirs(untouched)
+        # A disk 85 % full (5 KB too many), then 70 % once a day removed: the pictures (50 KB) can bring it under 80 %
+        env = self.disk_tools(50, "/dev/sda1 100 85 15 85% /", "/dev/sda1 100 70 30 70% /")
+        result = self.run_script("remove-oldest-captures.sh", **env)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("Removing oldest folder: " + os.path.join(captures, "cam/2020/01-01"), result.stdout)
-        self.assertFalse(os.path.exists(os.path.join(captures, days[0])))
-        self.assertTrue(os.path.exists(os.path.join(captures, days[1])))
-        self.assertTrue(os.path.exists(os.path.join(captures, days[2])))
+        self.assertIn("Removing oldest folder: " + os.path.join(captures, "cam/2020/01-01") + "\n", result.stdout)
+        self.assertFalse(os.path.exists(os.path.join(captures, self.DAYS[0])))
+        self.assertTrue(os.path.exists(os.path.join(captures, self.DAYS[1])))
+        self.assertTrue(os.path.exists(os.path.join(captures, self.DAYS[2])))
         self.assertTrue(os.path.exists(untouched))
-        with open(count + ".args") as args:
-            self.assertEqual("-P %s/" % captures, args.readline().strip())  # the disk of the pictures
+        # The disk of the pictures, and their size
+        self.assertEqual("-Pk %s/" % captures, read(os.path.join(self.folder, "df.args")).splitlines()[0])
+        self.assertEqual("-sk %s/" % captures, read(os.path.join(self.folder, "du.args")).strip())
+
+    def test_pictures_kept_when_they_are_not_what_fills_the_disk(self):
+        captures = self.pictures()
+        # A disk 85 % full (5 KB too many) of other files: removing all the pictures (3 KB) would not be enough
+        env = self.disk_tools(3, "/dev/sda1 100 85 15 85% /")
+        result = self.run_script("remove-oldest-captures.sh", **env)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(" ERROR   remove-oldest-captures.sh (", result.stdout)
+        self.assertIn("is 85% full, but its pictures take only 0 MB: deleting them would not bring it under 80%. "
+                      "Nothing deleted: something else fills the disk", result.stdout)
+        self.assertNotIn("Removing", result.stdout)
+        for day in self.DAYS:
+            self.assertTrue(os.path.exists(os.path.join(captures, day)), day)
+
+    @unittest.skipUnless(gnu_find(), "needs GNU find")
+    def test_day_that_cannot_be_removed(self):
+        if os.geteuid() == 0:
+            self.skipTest("run as root")
+        captures = self.pictures()
+        year = os.path.join(captures, "cam", "2020")
+        os.chmod(year, 0o555)  # its days cannot be removed
+        try:
+            # A disk that stays too full
+            result = self.run_script("remove-oldest-captures.sh", **self.disk_tools(50, "/dev/sda1 100 85 15 85% /"))
+        finally:
+            os.chmod(year, 0o755)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(" ERROR   remove-oldest-captures.sh (", result.stdout)
+        day = os.path.join(captures, self.DAYS[0])
+        self.assertIn("Could not remove '%s' (its rights?): stopped." % day, result.stdout)
+        self.assertEqual(1, result.stdout.count("Removing oldest folder"))  # not again and again
 
     def test_no_captures_folder(self):
         result = self.run_script("remove-oldest-captures.sh")
