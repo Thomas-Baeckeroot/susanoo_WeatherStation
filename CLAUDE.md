@@ -58,6 +58,9 @@ This project is intended to be deployed on a Raspberry Pi (or compatible Linux);
 - Tests for the data collector (`periodical_sensor_reading.py`, `consolidate_from_raw()`, `copy_values_from_server()`) with the test database; sensors mocked.
 - `bin/db_check.sh`, still to check: physically implausible values per sensor type (e.g. 630 hPa: averaging two different values of the same second keeps such a faulty reading), long gaps per sensor, remote rows still `synchronised = false` long after, `captures` pointing to missing files.
 - Languages, not done: numbers are written with a dot in the pages of every language (the decimal mark is in the catalogues, `format.decimal`, used by the CSV export only; a decimal comma for French, German, Spanish, Italian, Portuguese would need it in `index.html.py`, `chart.py` and `graph.js`); no plural forms ("1 measures"); no right-to-left language (Arabic, Hebrew would need `dir="rtl"`); the sensors' labels (database) stay in the language they were written in.
+- The camera pictures of the home page: the latest one, dark after sunset, may not be the best choice; a "nicer" one instead (the most detailed of the day? one at a fixed time, e.g. noon...).
+- The health page (`html/health.html`): its database and disk checks stay pending (`disk.json.py` is empty); `db.json` and `cpu.json` to write (their links are ready in `bin/create_server_pages.sh`).
+- Web server, if it must get lighter: each request still starts a Python process (CGI), and the Python server sends the pictures. Considered in a review of Sept 2026 (its other points are done: threads, index 003, parameterized queries, graphs drawn in the browser): a rewrite of the web server alone, e.g. in Rust (axum + sqlx, one static binary for the Pis and the Synology, the same URLs), the collector staying in Python, the database the only contract between them.
 
 ## Architecture
 
@@ -88,7 +91,7 @@ Two cooperating Python processes share a MariaDB database; the web layer is a CG
 - `video_capture_on_motion.py` — separate daemon listening on the GPIO motion sensor; records video via `MP4Box`.
 - `watchdog_gpio.py` — blinks the watchdog LED and handles the shutdown button (GPIO pins from `[GPIO]` section of the config).
 - `start_cpu_fan.py` — relay control for the CPU fan.
-- `bin/weather_station_notifier.sh` — email alerts via `msmtp`; needs `~/.msmtprc` (template at `bin/.msmtprc-template`).
+- Email alerts via `msmtp` (`~/.msmtprc`): `bin/weather_station_notifier.sh`, a draft not in the repository yet.
 - `bin/remove-oldest-captures.sh` — disk-pressure cleanup of `captures/`.
 
 ### Important shape constraints
