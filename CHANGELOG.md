@@ -5,6 +5,11 @@ for the users and, when there is one, what to do by hand.
 
 ---
 
+### Version 1.0.1 (not released yet)
+
+- `update.sh` on a station with Python 3.12 or older (Raspberry Pi OS 10 "buster": 3.7): the Python libraries no
+  longer fail on `legacy-cgi`, only needed from Python 3.13.
+
 ### Version 1.0.0 (2026-12-19)
 
 The first version for stations other than the author's: installed by `install.sh`, updated by `update.sh`, its measures

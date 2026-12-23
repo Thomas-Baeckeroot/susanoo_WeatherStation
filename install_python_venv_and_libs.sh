@@ -75,8 +75,10 @@ printf -- "- PyMySQL for database connection\n\n"
 # pip3 install mariadb
 pip3 install pymysql
 
-printf -- "- legacy-cgi for the cgi and cgitb modules (removed from the standard library in Python 3.13)\n\n"
-pip3 install legacy-cgi
+if ! python3 -c "import cgi" 2>/dev/null; then
+  printf -- "- legacy-cgi for the cgi and cgitb modules (removed from the standard library in Python 3.13)\n\n"
+  pip3 install legacy-cgi
+fi
 
 if [ -n "${FAILED_LIBRARIES}" ]; then
   printf -- "\nERROR: these libraries of the sensors could not be installed:%s\n" "${FAILED_LIBRARIES}" >&2
