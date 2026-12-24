@@ -6,7 +6,7 @@ import pathlib
 import time
 import utils
 
-from gpiozero import CPUTemperature  # If failing: "pip install gpiozero"
+import camera as rpicam  # not "camera": take_picture() names its picamera object so
 
 logging.basicConfig(
     filename=utils.get_home() + "/susanoo-data.log",  # = /home/pi/susanoo-data.log
@@ -16,6 +16,11 @@ log = logging.getLogger("sensors_functions.py")
 
 # The repository folder, whatever its name: the pictures go to its captures/ folder
 METEO_FOLDER = utils.get_repository()
+# The processor's temperature in millidegrees, as gpiozero's CPUTemperature reads it (a Raspberry Pi, most Linux)
+THERMAL_ZONE = "/sys/class/thermal/thermal_zone0/temp"
+# I2C bus of the BMP085 / BMP180 and TSL2561: 1 on every Raspberry Pi since the first ones (bus 0 there). Given:
+# on a 64-bit system, /proc/cpuinfo has no "Hardware" line, and Adafruit_GPIO cannot find the default bus by itself
+I2C_BUS = 1
 
 
 def round_value_decimals(value, decimals):
@@ -27,19 +32,19 @@ def round_value_decimals(value, decimals):
 
 
 def value_cpu_temp():
-    cpu_temp = CPUTemperature().temperature
-    return cpu_temp
+    with open(THERMAL_ZONE) as source:
+        return int(source.read().strip()) / 1000.0
 
 
 def value_luminosity():
     tsl2561 = __import__("tsl2561")  # If failing, run: "sudo pip3 install Adafruit_GPIO tsl2561" (and also RPi.GPIO ?)
-    tsl = tsl2561.TSL2561(debug=True)
+    tsl = tsl2561.TSL2561(busnum=I2C_BUS, debug=True)
     return tsl.lux()
 
 
 def value_ext_temperature():
     bmp_mod = __import__("Adafruit_BMP.BMP085")
-    sensor = bmp_mod.BMP085.BMP085()
+    sensor = bmp_mod.BMP085.BMP085(busnum=I2C_BUS)
     temp = sensor.read_temperature()
     return temp
 
@@ -48,7 +53,7 @@ def value_sealevelpressure():
     config = utils.get_config()
     sensor_known_altitude = config.getfloat('DEFAULT', 'SensorKnownAltitude', fallback=50.0)
     bmp_mod = __import__("Adafruit_BMP.BMP085")
-    sensor = bmp_mod.BMP085.BMP085()
+    sensor = bmp_mod.BMP085.BMP085(busnum=I2C_BUS)
     sealevelpressure_hpa = sensor.read_sealevel_pressure(sensor_known_altitude) / 100  # Pa -> hPa
     return sealevelpressure_hpa
 
@@ -70,8 +75,11 @@ def log_camera_settings(l_camera):
 
 def take_picture(camera_name):
     log.debug(f"Taking picture for camera name '{camera_name}'...")
-    picamera = __import__("picamera")
     config = utils.get_config()
+    try:
+        picamera = __import__("picamera")
+    except ImportError:  # Raspberry Pi OS Bookworm and later: no picamera, rpicam-still instead
+        return rpicam.take_picture(camera_name, config, METEO_FOLDER + "/captures")
     # see https://picamera.readthedocs.io/en/release-1.13/api_camera.html#picamera
     awb_mode = config.get("CAMERA:" + camera_name, "awb_mode", fallback=None)
     awb_gains_red = config.getfloat("CAMERA:" + camera_name, "awb_gains_red", fallback=None)

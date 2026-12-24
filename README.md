@@ -6,6 +6,7 @@ A self-hosted weather station: Raspberry Pis (possibly a Pi Zero) with weather s
 - interactive graphs (periods, zoom, values under the cursor);
 - the latest pictures of the cameras;
 - an export of the measures as an Excel or CSV file;
+- a health page: the database, the latest measures and pictures, the disk, the processor;
 - pages in 9 languages.
 
 *Susanoo* (スサノオ) is the Shinto god of storms.
@@ -14,8 +15,8 @@ A self-hosted weather station: Raspberry Pis (possibly a Pi Zero) with weather s
 
 # Installation
 
-With Raspberry Pi OS Lite (formerly Raspbian; the stations run Raspbian 10 "buster", the automatic tests run on Debian 13 "trixie"; the cameras need Raspberry Pi OS Bullseye or older for now, see the [release notes](CHANGELOG.md)):
-1. log in to a console;
+With Raspberry Pi OS Lite, the current one advised (64-bit, Debian 13 "trixie"; older ones work too; the automatic tests run on Debian 13):
+1. write it on a microSD card with [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (in its settings: the station's name, your user, SSH), start the Raspberry Pi with it and log in to a console (or with SSH);
 2. install git: `sudo apt install git`;
 3. clone this repository: `git clone https://github.com/Thomas-Baeckeroot/susanoo_WeatherStation.git` (into `~/susanoo_WeatherStation`; any other folder works too);
 4. run `~/susanoo_WeatherStation/install.sh` as that user (not with sudo: it uses sudo itself) and follow the instructions.
@@ -25,6 +26,10 @@ With Raspberry Pi OS Lite (formerly Raspbian; the stations run Raspbian 10 "bust
 Run `~/susanoo_WeatherStation/update.sh` as the user who installed the station. It gets the new version, shows what changed ([release notes](CHANGELOG.md)), backs up the database before changing it, and ends with what is left to do by hand, if anything.
 
 A station installed before version 1.0.0 gets `update.sh` with a first `git pull`: `cd <its folder> && git pull && ./update.sh`.
+
+# Backup and restore
+
+`bin/backup.sh` writes the database to a compressed file (`mysqldump_<database>_<date>.sql.gz`, in the home folder or the `BackupFolder` of the config): run it regularly (e.g. every night in the crontab) and keep the files on another disk. `bin/restore.sh <that file>`, as the user who installed the station, restores it, e.g. on a new microSD card after `install.sh`.
 
 # Technical details
 
@@ -38,7 +43,9 @@ Data is stored in a **MariaDB** database: [its tables](docs/database.md), checke
 Several Raspberry Pis can work together: a "master" copies the measures and pictures of the others,
 e.g. to show the data of a remote Pi Zero on a Pi 4.
 As much as possible, things have been kept simple so that the master can also be a NAS
-(Synology DSxxx, etc.), getting values and pictures from remote Raspberry Pis:
+(Synology DSxxx, etc.), getting values and pictures from remote Raspberry Pis.
+On each remote station, `bin/create_master_db_account.sh <master's address>` and `bin/create_capture_sync_account.sh`
+(instructions at their top) let the master read its measures and copy its pictures, and nothing else:
 
 ![WebServer 'advanced'](images/webserver-master.jpg)
 

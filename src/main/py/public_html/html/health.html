@@ -2,98 +2,216 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Health-check</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Station health</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <!-- Health of the station: the checks of ../health.json (database, latest measures and pictures, disk, processor),
+         with their texts in the visitor's or the site's language. Written here in English, shown if it cannot be
+         read. Colours as the home page. -->
     <style>
+        :root {
+            --text: #1d2330;
+            --muted: #5b6475;
+            --border: #7f8ba3;
+            --card: #ffffff;
+            --button: #f2f4f8;
+            --passed: #2e7d32;
+            --warning: #c77700;
+            --failed: #c62828;
+            --info: #5b6475;
+        }
         body {
-            /* font-family: Arial, sans-serif; */
+            margin: 0;
             background-color: lightsteelblue;
+            color: var(--text);
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        .page {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 10px 14px 24px;
+        }
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px 16px;
+        }
+        h1 {
+            margin: 6px 0;
+            font-size: 1.5em;
+        }
+        a.home, button {
+            color: var(--text);
+            background: var(--button);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 5px 12px;
+            font: inherit;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        #summary {
+            margin: 10px 0;
+            padding: 10px 14px;
+            border-radius: 8px;
+            background: var(--card);
+            font-weight: bold;
+            border-left: 8px solid var(--info);
+        }
+        #summary.passed { border-left-color: var(--passed); }
+        #summary.warning { border-left-color: var(--warning); }
+        #summary.failed { border-left-color: var(--failed); }
+        #updated {
+            font-weight: normal;
+            color: var(--muted);
+            font-size: 0.9em;
+        }
+        h2 {
+            margin: 18px 0 6px;
+            font-size: 1.1em;
         }
         ul {
             list-style: none;
+            margin: 0;
             padding: 0;
         }
         li {
             display: flex;
-            align-items: center;
-            margin-bottom: 10px;
-            border: 1px solid #ccc;
-            border-radius: 5px;
-            padding: 10px;
-            background-color: #f9f9f9;
+            flex-wrap: wrap;
+            align-items: baseline;
+            gap: 4px 12px;
+            margin-bottom: 6px;
+            padding: 8px 12px;
+            border-radius: 6px;
+            background: var(--card);
         }
         .status {
-            display: flex;
-            align-items: center;
-            margin-right: 10px;
-            width: 6em;
-        }
-        .status span {
-            display: inline-block;
-            width: 12px;
-            height: 12px;
-            border-radius: 50%;
-            margin-right: 5px;
-        }
-        .pending span {
-            background-color: grey;
-        }
-        .passed span {
-            background-color: green;
-        }
-        .failed span {
-            background-color: red;
-        }
-        .status-text {
+            min-width: 7em;
             font-weight: bold;
+        }
+        .status::before {
+            content: "";
+            display: inline-block;
+            width: 0.75em;
+            height: 0.75em;
+            margin-right: 6px;
+            border-radius: 50%;
+            background: var(--info);
+        }
+        .passed .status::before { background: var(--passed); }
+        .warning .status::before { background: var(--warning); }
+        .failed .status::before { background: var(--failed); }
+        .name {
+            min-width: 15em;
+        }
+        .detail {
+            color: var(--muted);
         }
     </style>
 </head>
 <body>
-<ul>
-    <li>
-        <div class="status passed" id="static-html">
-            <span></span>
-            <div class="status-text">passed</div>
-        </div>
-        Loading static html
-    </li>
-    <li>
-        <div class="status pending" id="run-js">
-            <span></span>
-            <div class="status-text">pending</div>
-        </div>
-        Running Javascript
-    </li>
-    <li>
-        <div class="status pending" id="db-access">
-            <span></span>
-            <div class="status-text">pending</div>
-        </div>
-        Database access
-    </li>
-    <li>
-        <div class="status pending" id="disk-space">
-            <span></span>
-            <div class="status-text">pending</div>
-        </div>
-        Disk (space left)
-    </li>
-</ul>
-
+<div class="page">
+    <header>
+        <a class="home" href="../index.html">← <span id="home">home</span></a>
+        <h1 id="title">Station health</h1>
+        <button type="button" id="refresh">↻ <span id="refresh-text">Check again</span></button>
+    </header>
+    <div id="summary"><span id="summary-text">Checking…</span> <span id="updated"></span></div>
+    <noscript>This page needs JavaScript.</noscript>
+    <main id="checks"></main>
+</div>
 <script>
-    // To update the status of each step:
-    function updateStatus(step, status) {
-        var element = document.getElementById(step);
-        element.className = 'status ' + status;
-        element.querySelector('.status-text').textContent = status;
+(function () {
+    "use strict";
+    var GROUPS = ["database", "measures", "pictures", "system"];
+    // English, until health.json sends the texts of the page's language (or if it cannot be read)
+    var texts = {
+        title: "Station health", loading: "Checking…", home: "home", refresh: "Check again",
+        unreachable: "The web server does not answer the check (health.json).", updated: "Checked at {time}",
+        groups: {database: "Database", measures: "Measures", pictures: "Pictures", system: "System"},
+        status: {passed: "OK", warning: "Warning", failed: "Failed", info: "Info"},
+        overall: {passed: "All is well", warning: "Something to watch", failed: "A problem to fix"}
+    };
+
+    function element(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) {
+            node.className = className;
+        }
+        if (text !== undefined) {
+            node.textContent = text;  // never as HTML: the labels of the sensors may come from a remote station
+        }
+        return node;
     }
 
-    // Call updateStatus for step2 when the page is fully loaded
-    window.onload = function() {
-        updateStatus('run-js', 'passed');
+    function setText(id, text) {
+        document.getElementById(id).textContent = text;
     }
+
+    function summary(status, text) {
+        document.getElementById("summary").className = status;
+        setText("summary-text", text);
+    }
+
+    function show(document_) {
+        if (document_.page) {
+            texts = document_.page.texts.health || texts;
+            document.documentElement.lang = document_.page.language;
+            document.title = texts.title + " – " + document_.page.title;
+        }
+        setText("title", texts.title);
+        setText("home", texts.home);
+        setText("refresh-text", texts.refresh);
+        var now = new Date();
+        setText("updated", texts.updated.replace("{time}",
+            ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2)));
+        summary(document_.status, texts.overall[document_.status] || document_.status);
+        var main = document.getElementById("checks");
+        main.textContent = "";
+        GROUPS.forEach(function (group) {
+            var checks = document_.checks.filter(function (check) { return check.group === group; });
+            if (!checks.length) {
+                return;
+            }
+            main.appendChild(element("h2", "", texts.groups[group] || group));
+            var list = element("ul");
+            checks.forEach(function (check) {
+                var item = element("li", check.status);
+                item.appendChild(element("span", "status", texts.status[check.status] || check.status));
+                item.appendChild(element("span", "name", check.name));
+                item.appendChild(element("span", "detail", check.detail));
+                list.appendChild(item);
+            });
+            main.appendChild(list);
+        });
+    }
+
+    function load() {
+        summary("", texts.loading);
+        setText("updated", "");
+        var request = new XMLHttpRequest();
+        request.open("GET", "../health.json");
+        request.onload = function () {
+            try {
+                if (request.status !== 200) {
+                    throw new Error("HTTP " + request.status);
+                }
+                show(JSON.parse(request.responseText));
+            } catch (error) {
+                summary("failed", texts.unreachable);
+            }
+        };
+        request.onerror = function () {
+            summary("failed", texts.unreachable);
+        };
+        request.send();
+    }
+
+    document.getElementById("refresh").addEventListener("click", load);
+    load();
+})();
 </script>
-
 </body>
 </html>
-

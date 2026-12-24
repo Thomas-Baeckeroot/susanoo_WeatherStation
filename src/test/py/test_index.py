@@ -227,6 +227,13 @@ class IndexTest(unittest.TestCase):
         self.assertIn('</main>\n<footer class="source"><a href="https://github.com/Thomas-Baeckeroot/'
                       'susanoo_WeatherStation">Code source sur GitHub</a></footer>\n</div>', self.page())
 
+    def test_link_to_the_health_page(self):
+        # Once its links are in the web root (create_server_pages.sh), next to the source code
+        for name in ("html/health.html", "health.json"):
+            open(os.path.join(self.root, name), "w").close()
+        self.assertIn('>Code source sur GitHub</a> · <a href="html/health.html">État de la station</a></footer>',
+                      self.page())
+
     def test_without_graph_page_tiles_link_to_the_large_svg(self):
         os.remove(os.path.join(self.root, "measures.json"))
         self.assertIn('href="graph.svg?sensor=temp_ext&amp;maxepoch=' + str(NOW - 60) + '&amp;width=980"',
