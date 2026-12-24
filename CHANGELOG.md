@@ -5,10 +5,22 @@ for the users and, when there is one, what to do by hand.
 
 ---
 
-### Version 1.0.1 (not released yet)
+### Version 1.1.0 (not released yet)
 
+- A health page (`html/health.html`, linked at the bottom of the home page): the database, the latest measure of
+  each sensor and the newest picture of each camera (more than an hour old: a problem), the disk of the pictures,
+  the processor's temperature and load, the time since the system started.
+- Raspberry Pi OS Bookworm and Trixie (the current one, 64-bit): the camera takes its pictures with `rpicam-still`
+  (installed by `install.sh`; the settings of its `[CAMERA:...]` section are kept), and the BMP085 / BMP180 and
+  TSL2561 sensors find their I2C bus. The camera trap (`video_capture_on_motion.py`) still needs the older systems.
+- A station's database restored from a backup (e.g. on a new microSD card): `bin/restore.sh <dump of backup.sh>`,
+  without losing the measures already there.
+- A master reading the measures of a remote station: `bin/create_master_db_account.sh <master's address>`, run on
+  the remote station, gives it a read-only account and prints what to copy into the master's config (instead of
+  instructions to follow by hand).
 - `update.sh` on a station with Python 3.12 or older (Raspberry Pi OS 10 "buster": 3.7): the Python libraries no
-  longer fail on `legacy-cgi`, only needed from Python 3.13.
+  longer fail on `legacy-cgi`, only needed from Python 3.13; and the libraries already installed are no longer all
+  upgraded (that compiled some, and failed, on older systems).
 
 ### Version 1.0.0 (2026-12-19)
 
