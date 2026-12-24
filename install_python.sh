@@ -44,10 +44,11 @@ fi
 # Create virtual environment with required libraries
 sudo "${SCRIPT_DIR}/install_python_venv_and_libs.sh" "${PY_VENV}"
 
-printf -- "\n\n*** Install Python3 camera module... ***\n"
-# picamera only exists for the older Raspberry Pi OS (Bullseye and before, 32-bit). Elsewhere, the station works
-# without its camera (its pictures fail): said, not an error.
-if [ "${package_tool_ok}" = true ] && ! sudo apt-get install -y python3-picamera; then
-  printf -- "WARNING: python3-picamera could not be installed (no such package on Raspberry Pi OS Bookworm and\n"
-  printf -- "later): the camera is not supported there yet. The sensors and the web site work.\n"
+printf -- "\n\n*** Install the camera's software... ***\n"
+# picamera only exists for the older Raspberry Pi OS (Bullseye and before, 32-bit); later ones take the pictures with
+# rpicam-still (camera.py). Elsewhere (not a Raspberry Pi OS), the station works without a camera: said, not an error.
+if [ "${package_tool_ok}" = true ] && ! sudo apt-get install -y python3-picamera \
+    && ! sudo apt-get install -y rpicam-apps-lite; then
+  printf -- "WARNING: neither python3-picamera nor rpicam-apps-lite could be installed (not a Raspberry Pi OS?):\n"
+  printf -- "no pictures. The sensors and the web site work.\n"
 fi

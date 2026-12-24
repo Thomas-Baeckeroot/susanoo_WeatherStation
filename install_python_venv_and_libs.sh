@@ -44,15 +44,10 @@ chmod -R 755 "${PY_VENV}"
 printf -- "\nActivate the environment with 'source %s/bin/activate'\n" "${PY_VENV}"
 source "${PY_VENV}/bin/activate"
 
-printf -- "\n\nUpgrade of existing packages to last version:\n"
-# --local: only those of the environment, not the system's
-python3 -m pip list --local --format=freeze | cut -d '=' -f 1 | xargs -r -n1 pip3 install -U \
-|| printf -- "WARNING! Upgrade of packages to last version FAILED (may happen during re-install). Proceeding anyway...\n"
+# The libraries already installed are kept as they are (no upgrade): a new major version could break the station,
+# and upgrading every library of the environment compiled some (lxml, spidev) and failed on older systems.
 
 printf -- "\n\n*** PIP Installs: ***\n"
-
-printf -- "- gpiozero for CPU temperature reading and other GPIO\n"
-pip3 install gpiozero
 
 printf -- "- RPi.GPIO for input/output management (only on a Raspberry Pi)\n"
 pip_install_sensor_library RPi.GPIO
