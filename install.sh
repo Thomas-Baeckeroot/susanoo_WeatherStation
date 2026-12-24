@@ -231,20 +231,12 @@ if ask_confirmation "Should we create database?" "yes"; then
   fi
 
   printf -- "\n"
-  printf -- "In order to use 'remote:' sensors (multiple weather stations/servers),\n"
-  printf -- "you would need to configure your database to accept external connections.\n"
-  printf -- "Check 'Activate remote access' for your database.\n"
-  printf -- "For MySQL and MariaDB, comment parameter 'bind-address' that limit access to those IP\n"
-  printf -- "in file below:\n"
-  printf -- "\tcat /etc/mysql/my.cnf\n"
-  printf -- "\n"
-  # The master server reads the measures, sensors and captures of this station and marks the measures it copied
-  # (raw_measures.synchronised): nothing more, and from its address only.
-  printf -- "Appropriate user should also be created like (random password, also in the master's config):\n"
-  printf -- "$ sudo mariadb -u root\n"
-  printf -- "> CREATE USER 'remote_pi'@'192.168.0.{server-IP}' IDENTIFIED BY '<random password>';\n"
-  printf -- "> GRANT SELECT ON %s.* TO 'remote_pi'@'192.168.0.{server-IP}';\n" "${DB_NAME}"
-  printf -- "> GRANT UPDATE (synchronised) ON %s.raw_measures TO 'remote_pi'@'192.168.0.{server-IP}';\n" "${DB_NAME}"
+  # The master reads the measures, sensors and captures of this station and marks the measures it copied
+  # (raw_measures.synchronised): nothing more, and from its address only (see the script)
+  printf -- "If a master station (e.g. a NAS showing several stations) reads the measures of this one, run:\n"
+  printf -- "$ %s/bin/create_master_db_account.sh <master's address>\n" "${SCRIPT_DIR}"
+  printf -- "To restore the measures of a backup of bin/backup.sh (e.g. this station's former microSD card):\n"
+  printf -- "$ %s/bin/restore.sh <mysqldump_...sql.gz>\n" "${SCRIPT_DIR}"
   printf -- "\n"
 fi
 
