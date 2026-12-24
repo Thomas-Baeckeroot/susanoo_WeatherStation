@@ -161,6 +161,48 @@
     "truncated": "Export incomplete: more than {max} rows, the most Excel opens. Choose a shorter period or averages.",
     "back": "Back"
   },
+  "health": {
+    "title": "Station health",
+    "loading": "Checking…",
+    "unreachable": "The web server does not answer the check (health.json).",
+    "updated": "Checked at {time}",
+    "refresh": "Check again",
+    "home": "home",
+    "groups": {
+      "database": "Database",
+      "measures": "Measures",
+      "pictures": "Pictures",
+      "system": "System"
+    },
+    "status": {
+      "passed": "OK",
+      "warning": "Warning",
+      "failed": "Failed",
+      "info": "Info"
+    },
+    "overall": {
+      "passed": "All is well",
+      "warning": "Something to watch",
+      "failed": "A problem to fix"
+    },
+    "database": "Access",
+    "database_passed": "Read by the web server",
+    "database_failed": "Unreachable (details in the web server's log)",
+    "latest": "{age} ago ({time})",
+    "no_measure": "No measure",
+    "no_picture": "No picture",
+    "disk": "Disk of the pictures",
+    "disk_detail": "{percent} % used, {free} GB free",
+    "cpu_temperature": "Processor temperature",
+    "load": "Processor load",
+    "load_detail": "{loads} (1, 5, 15 min; {cores} cores)",
+    "started": "System started",
+    "unavailable": "Not available",
+    "age_seconds": "{n} s",
+    "age_minutes": "{n} min",
+    "age_hours": "{n} h {mm}",
+    "age_days": "{n} days"
+  },
   "errors": {
     "graph": "Error",
     "unknown_sensor": "Unknown sensor: {name}",

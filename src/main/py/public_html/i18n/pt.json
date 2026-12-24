@@ -161,6 +161,48 @@
     "truncated": "Exportação incompleta: mais de {max} linhas, o máximo que o Excel abre. Escolha um período mais curto ou médias.",
     "back": "Voltar"
   },
+  "health": {
+    "title": "Estado da estação",
+    "loading": "Verificando…",
+    "unreachable": "O servidor web não responde à verificação (health.json).",
+    "updated": "Verificado às {time}",
+    "refresh": "Verificar de novo",
+    "home": "início",
+    "groups": {
+      "database": "Banco de dados",
+      "measures": "Medidas",
+      "pictures": "Fotos",
+      "system": "Sistema"
+    },
+    "status": {
+      "passed": "OK",
+      "warning": "Atenção",
+      "failed": "Problema",
+      "info": "Info"
+    },
+    "overall": {
+      "passed": "Tudo certo",
+      "warning": "Algo a acompanhar",
+      "failed": "Um problema a corrigir"
+    },
+    "database": "Acesso",
+    "database_passed": "Lido pelo servidor web",
+    "database_failed": "Inacessível (detalhes no log do servidor web)",
+    "latest": "há {age} ({time})",
+    "no_measure": "Nenhuma medida",
+    "no_picture": "Nenhuma foto",
+    "disk": "Disco das fotos",
+    "disk_detail": "{percent} % usado, {free} GB livres",
+    "cpu_temperature": "Temperatura do processador",
+    "load": "Carga do processador",
+    "load_detail": "{loads} (1, 5, 15 min; {cores} núcleos)",
+    "started": "Início do sistema",
+    "unavailable": "Indisponível",
+    "age_seconds": "{n} s",
+    "age_minutes": "{n} min",
+    "age_hours": "{n} h {mm}",
+    "age_days": "{n} dias"
+  },
   "errors": {
     "graph": "Erro",
     "unknown_sensor": "Sensor desconhecido: {name}",

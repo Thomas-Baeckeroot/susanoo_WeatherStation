@@ -91,9 +91,7 @@ create_link "${L_PAGES}/html/capture.html" "${L_WEB_ROOT}/html/capture.html"
 create_link "${L_PAGES}/html/health.html" "${L_WEB_ROOT}/html/health.html"
 create_link "${L_PAGES}/html/graph.html" "${L_WEB_ROOT}/html/graph.html"
 create_link "${L_PAGES}/html/graph.js" "${L_WEB_ROOT}/html/graph.js"
-create_link "${L_PAGES}/disk.json.py" "${L_WEB_ROOT}/disk.json"
-# TODO create_link "${L_PAGES}/db.json.py" "${L_WEB_ROOT}/db.json"
-# TODO create_link "${L_PAGES}/cpu.json.py" "${L_WEB_ROOT}/cpu.json"
+create_link "${L_PAGES}/health.json.py" "${L_WEB_ROOT}/health.json"
 create_link "${L_PAGES}/html/favicon.ico" "${L_WEB_ROOT}/html/favicon.ico"
 create_link "${L_PAGES}/html/favicon.svg" "${L_WEB_ROOT}/html/favicon.svg"
 create_link "${L_PAGES}/html/script.js" "${L_WEB_ROOT}/html/script.js"
@@ -101,4 +99,17 @@ create_link "${L_PAGES}/html/styles.css" "${L_WEB_ROOT}/html/styles.css"
 create_link "${L_PAGES}/html/undefined_4x3.png" "${L_WEB_ROOT}/html/undefined_4x3.png"
 
 create_link "${L_REPOSITORY}/captures" "${L_WEB_ROOT}/captures"
+
+# Links to pages removed from the repository (e.g. disk.json, replaced by health.json): removed too, else the server
+# would answer them with an error. Only those pointing into the repository's pages: the web root is not ours alone
+for L_LINK in "${L_WEB_ROOT}"/* "${L_WEB_ROOT}"/html/*; do
+    if [ -L "${L_LINK}" ] && [ ! -e "${L_LINK}" ]; then
+        case "$(readlink "${L_LINK}")" in
+            "${L_PAGES}"/*)
+                rm -f "${L_LINK}"
+                printf -- "Link '%s' removed: its page is no longer in the repository\n" "${L_LINK}"
+                ;;
+        esac
+    fi
+done
 printf -- "Links created in '%s' pointing to adequate folder '%s'\n" "${L_WEB_ROOT}" "${L_REPOSITORY}/..."

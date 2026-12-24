@@ -161,6 +161,48 @@
     "truncated": "Export incomplet : plus de {max} lignes, le maximum qu'Excel ouvre. Choisissez une période plus courte ou des moyennes.",
     "back": "Retour"
   },
+  "health": {
+    "title": "État de la station",
+    "loading": "Vérification…",
+    "unreachable": "Le serveur web ne répond pas à la vérification (health.json).",
+    "updated": "Vérifié à {time}",
+    "refresh": "Vérifier à nouveau",
+    "home": "accueil",
+    "groups": {
+      "database": "Base de données",
+      "measures": "Mesures",
+      "pictures": "Photos",
+      "system": "Système"
+    },
+    "status": {
+      "passed": "OK",
+      "warning": "Attention",
+      "failed": "Problème",
+      "info": "Info"
+    },
+    "overall": {
+      "passed": "Tout va bien",
+      "warning": "Un point à surveiller",
+      "failed": "Un problème à corriger"
+    },
+    "database": "Accès",
+    "database_passed": "Lue par le serveur web",
+    "database_failed": "Inaccessible (détails dans le journal du serveur web)",
+    "latest": "il y a {age} ({time})",
+    "no_measure": "Aucune mesure",
+    "no_picture": "Aucune photo",
+    "disk": "Disque des photos",
+    "disk_detail": "{percent} % utilisé, {free} Go libres",
+    "cpu_temperature": "Température du processeur",
+    "load": "Charge du processeur",
+    "load_detail": "{loads} (1, 5, 15 min ; {cores} cœurs)",
+    "started": "Démarrage du système",
+    "unavailable": "Non disponible",
+    "age_seconds": "{n} s",
+    "age_minutes": "{n} min",
+    "age_hours": "{n} h {mm}",
+    "age_days": "{n} jours"
+  },
   "errors": {
     "graph": "Erreur",
     "unknown_sensor": "Capteur inconnu : {name}",

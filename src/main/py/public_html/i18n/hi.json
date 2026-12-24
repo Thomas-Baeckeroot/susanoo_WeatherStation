@@ -161,6 +161,48 @@
     "truncated": "निर्यात अधूरा: {max} से अधिक पंक्तियाँ, जितनी Excel अधिकतम खोलता है। छोटी अवधि या औसत चुनें।",
     "back": "वापस"
   },
+  "health": {
+    "title": "स्टेशन की स्थिति",
+    "loading": "जाँच हो रही है…",
+    "unreachable": "वेब सर्वर जाँच का उत्तर नहीं दे रहा (health.json)।",
+    "updated": "{time} पर जाँचा गया",
+    "refresh": "फिर से जाँचें",
+    "home": "मुख्य पृष्ठ",
+    "groups": {
+      "database": "डेटाबेस",
+      "measures": "माप",
+      "pictures": "फ़ोटो",
+      "system": "सिस्टम"
+    },
+    "status": {
+      "passed": "ठीक",
+      "warning": "ध्यान दें",
+      "failed": "समस्या",
+      "info": "जानकारी"
+    },
+    "overall": {
+      "passed": "सब ठीक है",
+      "warning": "कुछ ध्यान देने योग्य है",
+      "failed": "एक समस्या ठीक करनी है"
+    },
+    "database": "पहुँच",
+    "database_passed": "वेब सर्वर द्वारा पढ़ा गया",
+    "database_failed": "पहुँच नहीं (विवरण वेब सर्वर के लॉग में)",
+    "latest": "{age} पहले ({time})",
+    "no_measure": "कोई माप नहीं",
+    "no_picture": "कोई फ़ोटो नहीं",
+    "disk": "फ़ोटो की डिस्क",
+    "disk_detail": "{percent} % उपयोग में, {free} GB खाली",
+    "cpu_temperature": "प्रोसेसर का तापमान",
+    "load": "प्रोसेसर का लोड",
+    "load_detail": "{loads} (1, 5, 15 मिनट; {cores} कोर)",
+    "started": "सिस्टम शुरू हुआ",
+    "unavailable": "उपलब्ध नहीं",
+    "age_seconds": "{n} सेकंड",
+    "age_minutes": "{n} मिनट",
+    "age_hours": "{n} घंटे {mm} मिनट",
+    "age_days": "{n} दिन"
+  },
   "errors": {
     "graph": "त्रुटि",
     "unknown_sensor": "अज्ञात सेंसर: {name}",

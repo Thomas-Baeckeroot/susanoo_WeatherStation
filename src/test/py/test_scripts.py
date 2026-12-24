@@ -321,8 +321,28 @@ class RepositoryFolderTest(unittest.TestCase):
         self.assertEqual(os.path.join(pages, "html", "graph.js"),
                          os.readlink(os.path.join(web_root, "html", "graph.js")))
         self.assertEqual(os.path.join(self.repository, "captures"), os.readlink(os.path.join(web_root, "captures")))
+        self.assertEqual(os.path.join(pages, "health.json.py"), os.readlink(os.path.join(web_root, "health.json")))
 
-    DAYS = ["cam/2020/01-01", "cam/2020/01-02", "other/2021/02-01"]
+    def test_links_to_removed_pages_removed(self):
+        if os.geteuid() == 0:
+            self.skipTest("run as root")
+        web_root = os.path.join(self.folder, "web", "public_html")
+        os.makedirs(os.path.join(web_root, "html"))
+        pages = os.path.join(self.repository, "src", "main", "py", "public_html")
+        # A page of an older version (disk.json), and links that are not ours (one dangling)
+        os.symlink(os.path.join(pages, "disk.json.py"), os.path.join(web_root, "disk.json"))
+        os.symlink(os.path.join(pages, "html", "old.js"), os.path.join(web_root, "html", "old.js"))
+        os.symlink("/nowhere/stats.html", os.path.join(web_root, "stats.html"))
+        os.symlink(self.home, os.path.join(web_root, "home"))
+        result = self.run_script("create_server_pages.sh", self.home, "web")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(web_root, "disk.json")))
+        self.assertFalse(os.path.lexists(os.path.join(web_root, "html", "old.js")))
+        self.assertIn("/disk.json' removed: its page is no longer in the repository", result.stdout)
+        self.assertEqual("/nowhere/stats.html", os.readlink(os.path.join(web_root, "stats.html")))
+        self.assertEqual(self.home, os.readlink(os.path.join(web_root, "home")))
+
+    DAYS =["cam/2020/01-01", "cam/2020/01-02", "other/2021/02-01"]
 
     def pictures(self):
         """Three days of pictures, 300, 200 and 100 days old; returns the captures folder."""

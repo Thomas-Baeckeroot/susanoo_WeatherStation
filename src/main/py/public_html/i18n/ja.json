@@ -161,6 +161,48 @@
     "truncated": "エクスポートが完了していません：{max} 行（Excel で開ける最大の行数）を超えています。より短い期間か平均値を選んでください。",
     "back": "戻る"
   },
+  "health": {
+    "title": "ステーションの状態",
+    "loading": "確認中…",
+    "unreachable": "ウェブサーバーが確認に応答しません（health.json）。",
+    "updated": "{time} に確認",
+    "refresh": "再確認",
+    "home": "ホーム",
+    "groups": {
+      "database": "データベース",
+      "measures": "測定値",
+      "pictures": "写真",
+      "system": "システム"
+    },
+    "status": {
+      "passed": "正常",
+      "warning": "注意",
+      "failed": "異常",
+      "info": "情報"
+    },
+    "overall": {
+      "passed": "すべて正常です",
+      "warning": "注意が必要な点があります",
+      "failed": "解決すべき問題があります"
+    },
+    "database": "アクセス",
+    "database_passed": "ウェブサーバーが読み取り可能",
+    "database_failed": "接続できません（詳細はウェブサーバーのログ）",
+    "latest": "{age}前（{time}）",
+    "no_measure": "測定値なし",
+    "no_picture": "写真なし",
+    "disk": "写真のディスク",
+    "disk_detail": "使用率 {percent}%、空き {free} GB",
+    "cpu_temperature": "プロセッサ温度",
+    "load": "プロセッサ負荷",
+    "load_detail": "{loads}（1・5・15 分、{cores} コア）",
+    "started": "システム起動",
+    "unavailable": "利用不可",
+    "age_seconds": "{n} 秒",
+    "age_minutes": "{n} 分",
+    "age_hours": "{n} 時間 {mm} 分",
+    "age_days": "{n} 日"
+  },
   "errors": {
     "graph": "エラー",
     "unknown_sensor": "不明なセンサー：{name}",
